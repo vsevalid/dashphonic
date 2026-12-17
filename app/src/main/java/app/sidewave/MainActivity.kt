@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var fytBridge: FytIpcBridge
+    private lateinit var mediaSession: BluetoothMediaSession
     private lateinit var mediaLookup: MediaLookup
     private lateinit var updater: AppUpdater
     private val weatherExecutor = Executors.newSingleThreadExecutor()
@@ -116,7 +117,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
         setContentView(webView)
-        mediaLookup = MediaLookup(this) { result ->
+        mediaLookup = MediaLookup(this, onArtwork = { title, artist, bitmap ->
+            runOnUiThread { if (!isFinishing && !isDestroyed) mediaSession.setArtwork(title, artist, bitmap) }
+        }) { result ->
             runOnUiThread { if (!isFinishing && !isDestroyed && pageReady) pushPatch(JSONObject().put("mediaLookup", result)) }
         }
 
@@ -126,6 +129,8 @@ class MainActivity : AppCompatActivity() {
 
         fytBridge = FytIpcBridge(this) { patch ->
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                mediaSession.update(patch)
                 patch.keys().forEach { key ->
                     if (key != "btDevice" && key != "btDiscoverEnd") latestFytState.put(key, patch.get(key))
                 }
@@ -133,6 +138,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        mediaSession = BluetoothMediaSession(this, fytBridge)
         FytBroadcastReceiver.activeBridge = fytBridge
         fytBridge.bindFytService()
 
@@ -152,7 +158,10 @@ class MainActivity : AppCompatActivity() {
                     "BT_PAIRED" -> fytBridge.queryPairedDevices()
                     "BT_DISCOVER" -> fytBridge.setDiscovery(value == "1")
                     "BT_CONNECT" -> fytBridge.connectDevice(value)
-                    "MEDIA_ART_ENABLED" -> mediaLookup.configure("art", value == "1")
+                    "MEDIA_ART_ENABLED" -> {
+                        mediaLookup.configure("art", value == "1")
+                        runOnUiThread { mediaSession.enableArtwork(value == "1") }
+                    }
                     "MEDIA_LYRICS_ENABLED" -> mediaLookup.configure("lyrics", value == "1")
                     "MEDIA_ART" -> mediaLookup.request("art", value)
                     "MEDIA_LYRICS" -> mediaLookup.request("lyrics", value)
@@ -372,6 +381,7 @@ class MainActivity : AppCompatActivity() {
         pageReady = false
         webView.removeJavascriptInterface("FytBridge")
         webView.destroy()
+        mediaSession.release()
         fytBridge.unbindFytService()
         cancelWeather()
         weatherExecutor.shutdownNow()

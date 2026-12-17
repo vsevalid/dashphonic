@@ -196,7 +196,7 @@ class FytIpcBridge(
                 U_BTAV_ID3_ARTIST -> patch.put("artist", s0.orEmpty())
                 U_BTAV_ID3_ALBUM -> patch.put("album", s0.orEmpty())
                 // время на этой прошивке всегда в миллисекундах
-                U_BTAV_TOTAL_TIME -> i0?.let { patch.put("durationSec", it / 1000) }
+                U_BTAV_TOTAL_TIME -> i0?.let { patch.put("durationSec", it / 1000.0) }
                 // дробная часть нужна тексту песни: при целых секундах строка опаздывает до секунды
                 U_BTAV_PLAY_TIME -> i0?.let {
                     val now = SystemClock.elapsedRealtime()
@@ -422,11 +422,24 @@ class FytIpcBridge(
 
     fun pause() = handler.post {
         reversePause.cancel()
+        cancelPendingBtCommands()
+        if (radioActive()) radioCmd(C_RADIO_POWER, 0)
+        else btCmd(C_BTAV_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE)
+    }
+
+    private fun cancelPendingBtCommands() {
         pendingBtCommands.clear()
         handler.removeCallbacks(retrySource)
         sourceRetriesLeft = 0
-        if (radioActive()) radioCmd(C_RADIO_POWER, 0)
-        else btCmd(C_BTAV_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE)
+    }
+
+    // A delayed widget command must never switch sources or dispatch a media key back to this session.
+    internal fun sessionCommand(command: Int) {
+        if (!serviceConnected || !registrationComplete || btModule == null ||
+            !phoneConnected || accOn == false || appId != APP_ID_BTAV) return
+        reversePause.cancel()
+        if (command == C_BTAV_PAUSE) cancelPendingBtCommands()
+        btCmd(command)
     }
 
     fun nextTrack() = handler.post {
@@ -519,9 +532,7 @@ class FytIpcBridge(
             accOn == true && appId == APP_ID_BTAV && phoneConnected && phoneState == 2
         when (reversePause.tick(now, eligible, playing)) {
             ReversePauseController.Action.PAUSE -> {
-                pendingBtCommands.clear()
-                handler.removeCallbacks(retrySource)
-                sourceRetriesLeft = 0
+                cancelPendingBtCommands()
                 if (!btCmd(C_BTAV_PAUSE)) reversePause.cancel()
             }
             ReversePauseController.Action.RESUME -> btCmd(C_BTAV_PLAY)
@@ -604,9 +615,7 @@ class FytIpcBridge(
             reverseInput = null
             handler.removeCallbacks(reverseTick)
             handler.removeCallbacks(resumeWhenPhoneReady)
-            handler.removeCallbacks(retrySource)
-            pendingBtCommands.clear()
-            sourceRetriesLeft = 0
+            cancelPendingBtCommands()
             resumeDeadline = 0L
             val recentlyPlaying = playing ||
                 SystemClock.elapsedRealtime() - playingStoppedAt < PLAYING_BEFORE_ACC_OFF_MS

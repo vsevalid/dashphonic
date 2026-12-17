@@ -1,6 +1,8 @@
 package app.sidewave
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -12,7 +14,11 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 
-class MediaLookup(context: Context, private val deliver: (JSONObject) -> Unit) {
+class MediaLookup(
+    context: Context,
+    private val onArtwork: (String, String, Bitmap) -> Unit,
+    private val deliver: (JSONObject) -> Unit
+) {
     private val root = File(context.cacheDir, "media-lookup")
     private val cache = MediaCache(root)
     private val executors = mapOf("art" to Executors.newSingleThreadExecutor(), "lyrics" to Executors.newSingleThreadExecutor())
@@ -58,8 +64,31 @@ class MediaLookup(context: Context, private val deliver: (JSONObject) -> Unit) {
                     trim(folder, if (kind == "art") 8L * 1024 * 1024 else 2L * 1024 * 1024)
                 }
             }
-            if (valid(kind, generation)) deliver(JSONObject().put("kind", kind).put("id", id).put("value", result ?: ""))
+            if (!valid(kind, generation)) return@execute
+            deliver(JSONObject().put("kind", kind).put("id", id).put("value", result ?: ""))
+            if (kind == "art" && !result.isNullOrEmpty()) {
+                val bitmap = decodeThumbnail(result) ?: return@execute
+                if (valid(kind, generation)) onArtwork(title, artist, bitmap)
+            }
         }
+    }
+
+    // Keep the uncompressed bitmap small enough for MediaMetadata over Binder.
+    private fun decodeThumbnail(data: String): Bitmap? {
+        val bytes = try {
+            Base64.decode(data.substringAfter("base64,", ""), Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 256) {
+            options.inSampleSize *= 2
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
     private fun findLyrics(title: String, artist: String, duration: Int, generation: Int): String? {
