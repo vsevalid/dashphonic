@@ -9,7 +9,7 @@ const source = html.match(/    function finishPairedSwipe\(gesture, x, y\) \{[\s
 function setup(inApp, confirmed = true) {
   const actions = [];
   const device = { addr: 'test', name: 'Phone' };
-  const c = { btDevices: { paired: new Map([['test', device]]) }, suppressPairedClick: false, inApp, lang: 'ru',
+  const c = { tr: s => s, btDevices: { paired: new Map([['test', device]]) }, suppressPairedClick: false, inApp, lang: 'ru',
     previewRemovedDevices: new Set(), deviceName: dev => dev.name, resetPairedRow() {}, renderBtLists() { actions.push('render'); },
     openBtRename() { actions.push('rename'); }, window: { confirm() { actions.push('confirm'); return confirmed; }, alert() { actions.push('unsupported'); } } };
   vm.createContext(c);

@@ -48,7 +48,7 @@ test('the topmost sheet closes first, nested sheets before their parents', () =>
 
 function phoneContext(connecting) {
   const source = html.match(/    function renderPhone\(\) \{[\s\S]*?\n    \}/)[0];
-  const c = { state: { phoneConnected: true, phoneName: 'Pixel' }, inApp: false, pairedRequested: true, btDevices: { paired: new Map() },
+  const c = { tr: s => s, state: { phoneConnected: true, phoneName: 'Pixel' }, inApp: false, pairedRequested: true, btDevices: { paired: new Map() },
     elDeviceBtn: { classList: { toggle() {} } }, elDeviceLabel: {}, connectedPhoneLabel: () => '', renderBattery() {}, renderSwitchBt() {},
     sheetOpen: false, renderBtLists() {}, clearTimeout() {}, lang: 'ru', connecting };
   vm.createContext(c);

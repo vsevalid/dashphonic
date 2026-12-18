@@ -7,6 +7,7 @@ final class BluetoothPlayback {
     private boolean bluetooth;
     private boolean ignition = true;
     private Boolean connected;
+    private boolean playbackStarted;
     String title = "";
     String artist = "";
     String album = "";
@@ -20,7 +21,7 @@ final class BluetoothPlayback {
 
     boolean active() {
         return registered && bluetooth && ignition && Boolean.TRUE.equals(connected)
-                && (playing || !title.isEmpty() || !artist.isEmpty());
+                && (playing || playbackStarted || !title.isEmpty() || !artist.isEmpty());
     }
 
     void update(String key, Object value) {
@@ -33,7 +34,10 @@ final class BluetoothPlayback {
                     clearTrack();
                 }
             }
-            case "source" -> bluetooth = (int) value == bluetoothSource;
+            case "source" -> {
+                bluetooth = (int) value == bluetoothSource;
+                if (!bluetooth) playbackStarted = false;
+            }
             case "acc" -> ignition = (boolean) value;
             case "phoneConnected" -> {
                 connected = (Boolean) value;
@@ -62,7 +66,11 @@ final class BluetoothPlayback {
             case "album" -> album = value.toString().trim();
             case "durationSec" -> durationMs = Math.max(0, millis(value));
             case "positionSec" -> positionMs = Math.max(-1, millis(value));
-            case "playing" -> playing = (boolean) value;
+            case "playing" -> {
+                playing = (boolean) value;
+                // Live streams may never send ID3. Keep their Play button available while paused.
+                if (playing) playbackStarted = true;
+            }
         }
     }
 
@@ -75,5 +83,6 @@ final class BluetoothPlayback {
         durationMs = 0;
         positionMs = -1;
         playing = false;
+        playbackStarted = false;
     }
 }

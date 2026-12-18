@@ -52,6 +52,12 @@ public final class BluetoothPlaybackTest {
         assert track.durationMs == 0 && track.positionMs == -1;
         track.update("playing", true);
         assert track.active() : "Playback can precede ID3";
+        track.update("playing", false);
+        assert track.active() && !track.playing : "Paused live stream without ID3 must still offer Play";
+        track.update("source", 1);
+        track.update("source", BT);
+        assert !track.active() : "Do not show a stale empty stream after switching sources";
+        track.update("playing", true);
         track.update("fyt", false);
         assert !track.active();
         track.update("fyt", true);

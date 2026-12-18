@@ -2,9 +2,9 @@
 
 Bluetooth music panel and clock for FYT Android head units.
 
-See what's playing on your phone, change tracks and adjust volume in a narrow side panel, with room for navigation beside it. Dashphonic reads media data directly from FYT firmware, including music that ordinary Android widgets cannot see.
+See what's playing on your phone, change tracks and adjust volume in a narrow side panel, with room for navigation beside it. Dashphonic reads media data directly from FYT firmware, and shares Bluetooth playback with Android media widgets.
 
-**[Download APK](https://github.com/vsevalid/dashphonic/releases/latest)** · [Compatibility](#compatibility) · [Installation](#installation) · [Русский](README.ru.md)
+**[Download APK](https://github.com/vsevalid/dashphonic/releases/latest)** · [Compatibility](#compatibility) · [Installation](#installation) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Română](README.ro.md)
 
 ![Dashphonic in four modes: album artwork, light theme without artwork, synced lyrics and FM radio](docs/media/dashphonic-screens.png)
 
@@ -22,7 +22,7 @@ See what's playing on your phone, change tracks and adjust volume in a narrow si
 - A Bluetooth device list to connect paired phones, find nearby devices and give them names within the app.
 - A clock, date, outside temperature, phone battery level and a voltage chart for the current trip. Battery and voltage readings depend on the data your phone and firmware provide.
 - FM station information and a button to switch back to Bluetooth.
-- Light and dark themes, automatic switching by headlights or time, a choice of fonts, and English and Russian interfaces.
+- Light and dark themes, automatic switching by headlights or time, a choice of fonts, and English, Russian, Ukrainian and Romanian interfaces.
 - Updates from GitHub Releases, checked and installed from the app.
 - Hold a trip voltage peak to inspect it, scroll through long trips and pinch to change the horizontal scale. Optional reverse-gear pause waits for 1 second in R and resumes only playback it paused.
 
@@ -48,6 +48,14 @@ The APK requires Android 9 (API 28) or later. The Android version alone does not
 For later updates, tap the clock and open **Settings → App**. Automatic release checks run at most once every 12 hours and can be disabled.
 
 If an installed build uses a different signing key or a higher Android version code, Android may require you to uninstall it before installing the release. **Uninstalling removes local settings and history.**
+
+## Media widgets and language
+
+Open Dashphonic, select Bluetooth on the head unit and start music on your phone. Return to the launcher and select **Dashphonic** (`com.ava.car`) if your widget asks for a player. Compatible widgets and the Android media notification can show track details and artwork, pause or resume playback, and skip tracks. The progress bar follows the phone. To seek, use the phone.
+
+Dashphonic runs a playback service while Bluetooth music plays. Switching to another source, disconnecting the phone or turning off the ignition clears the session and notification. Apps with access to Android media sessions can read the current track.
+
+Tap the clock, open **Settings** and tap **Language** to cycle through Русский, English, Українська and Română.
 
 ## Controls
 
@@ -96,7 +104,7 @@ Turn off artwork or lyrics to stop requests for that feature. Zen mode stops bot
 
 ## How FYT integration works
 
-On the target FYT firmware, the Bluetooth player runs inside `com.syu.ms` without publishing an Android `MediaSession`. This prevents ordinary Android media widgets from seeing music played from the phone. Dashphonic uses the service's AIDL interface, `com.syu.ipc.IRemoteToolkit`, and firmware broadcasts to read track information, playback position and volume directly.
+On the target FYT firmware, the Bluetooth player runs inside `com.syu.ms` without publishing an Android `MediaSession`. Dashphonic uses the service's AIDL interface, `com.syu.ipc.IRemoteToolkit`, and firmware broadcasts to read track information, playback position and volume directly. The playback service publishes the Bluetooth track through its own Android `MediaSession`.
 
 The Android layer is written in Kotlin. The panel runs in a WebView using local HTML, CSS and JavaScript assets. The FYT bridge is in [`FytIpcBridge.kt`](app/src/main/java/app/sidewave/FytIpcBridge.kt), and the interface starts in [`panel.html`](app/src/main/assets/panel.html).
 

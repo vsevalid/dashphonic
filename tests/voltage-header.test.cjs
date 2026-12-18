@@ -8,7 +8,7 @@ const extract = name => html.match(new RegExp(`    function ${name}\\([^)]*\\) \
 const element = () => ({ textContent: '', classList: { toggle() {}, remove() {} }, parentElement: { classList: { toggle() {} } } });
 
 test('a held reading survives live updates; releasing restores voltage and status together', () => {
-  const c = { elVoltNow: element(), elVoltState: element(), elVoltScroll: { setAttribute() {} },
+  const c = { tr: s => s, elVoltNow: element(), elVoltState: element(), elVoltScroll: { setAttribute() {} },
     inspectedVolt: { value: 10.4, label: '12:34:56' }, lastVolt: 13.9,
     VOLT_LOW: 11.8, VOLT_HIGH: 15, voltStale: () => false,
     voltStateText: () => 'Charging', setText: (el, value) => { el.textContent = value; } };
@@ -30,7 +30,7 @@ test('offline indicator does not claim missing media when both cached assets are
   const cover = { src: 'data:image/jpeg;base64,QUJD', getAttribute() { return this.src; } };
   const lyrics = { children: [{}] };
   let hidden;
-  const c = { navigator: { onLine: false }, zenEnabled: false, artworkEnabled: true, lyricsEnabled: true,
+  const c = { tr: s => s, navigator: { onLine: false }, zenEnabled: false, artworkEnabled: true, lyricsEnabled: true,
     isRadio: () => false, state: { phoneConnected: true }, lang: 'en',
     document: { getElementById(id) { return {
       coverImage: cover, lyricsLines: lyrics, lyricsIndicator: { classList: { contains: () => true } },

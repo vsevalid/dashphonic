@@ -7,6 +7,7 @@
   <!-- В машине нет гарантированного интернета: стили и шрифты лежат в assets, CDN не используется -->
   <link href="panel.css" rel="stylesheet">
   <link href="typefaces.css" rel="stylesheet">
+  <script src="panel-languages.js"></script>
   <script src="panel-logic.js"></script>
   <script>
     // FytBridge внедряется до загрузки страницы, так что по нему видно, что мы внутри APK, а не в превью
@@ -483,7 +484,7 @@
       margin: 20px 0 6px;
       font-size: 12px;
       font-weight: 600;
-      color: var(--text-muted);
+      color: var(--text-secondary);
     }
     .bt-list { display: flex; flex-direction: column; overflow-x: hidden; }
     .bt-swipe-row { position: relative; overflow: hidden; }
@@ -645,6 +646,8 @@
     .panel-top { position: relative; }
     .settings-content { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding-bottom: 24px; touch-action: pan-y; }
     #hudVolumeBar { transition: width 75ms linear; }
+    .setting-row:focus-visible, .sheet-back:focus-visible { outline-offset: -2px; }
+    .setting-row > span { min-width: 0; overflow-wrap: anywhere; }
     .setting-row { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border-subtle); text-align: left; font-size: 15px; }
     .setting-row > span:last-child:not(.switch) { color: var(--text-secondary); text-align: right; font-size: 13px; }
     .setting-note { margin: 8px 0; font-size: 12px; line-height: 1.4; color: var(--text-secondary); }
@@ -803,7 +806,7 @@
         <!-- 1. TOP: ARCHITECTURAL CLOCK & DATE -->
         <div class="panel-top relative z-10 pt-2">
           <div class="flex items-center justify-between gap-3 mb-2">
-            <div id="clockDateStr" class="date-line">Понедельник, 2 ноября</div>
+            <div id="clockDateStr" class="date-line"></div>
             <div id="voltAlert" class="volt-alert hidden" role="alert"></div>
             <div class="status-chip">
               <button id="carVoltage" class="volt-num volt-btn hidden" aria-haspopup="dialog" aria-controls="voltSheet" aria-label="Напряжение бортовой сети"></button>
@@ -1088,8 +1091,22 @@
     const inApp = Boolean(window.FytBridge);
     function readSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (e) { return fallback; } }
     function writeSetting(key, value) { try { localStorage.setItem(key, String(value)); } catch (e) {} }
-    const lang = readSetting("language", "ru") === "en" ? "en" : "ru";
+    const language = PanelLanguages.select(readSetting("language", "ru"));
+    const { lang, tr, locale } = language;
     document.documentElement.lang = lang;
+    // Translate only the initial markup. Track titles, lyrics and Bluetooth names belong to the user.
+    if (lang !== "ru") {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (node.parentElement.tagName === "SCRIPT") continue;
+        const key = node.nodeValue.trim();
+        if (key && tr(key) !== key) node.nodeValue = node.nodeValue.replace(key, tr(key));
+      }
+      for (const attr of ["aria-label", "placeholder"]) {
+        document.querySelectorAll(`[${attr}]`).forEach(el => el.setAttribute(attr, tr(el.getAttribute(attr))));
+      }
+    }
     let weatherEnabled = readSetting("weatherEnabled", "true") === "true";
     let artworkEnabled = readSetting("artworkEnabled", "true") === "true";
     let lyricsEnabled = readSetting("lyricsEnabled", "true") === "true";
@@ -1101,7 +1118,7 @@
     document.documentElement.classList.toggle("zen-mode", zenEnabled);
 
     const demoTracks = inApp
-      ? [{ title: "Bluetooth", artist: lang === "en" ? "Waiting for a track" : "Ожидание трека", duration: 0, rgb: [99, 102, 241] }]
+      ? [{ title: "Bluetooth", artist: tr("Ожидание трека"), duration: 0, rgb: [99, 102, 241] }]
       : [
           { title: "Midnight City", artist: "M83", duration: 243, rgb: [99, 102, 241] },
           { title: "Starboy", artist: "The Weeknd, Daft Punk", duration: 230, rgb: [225, 29, 72] },
@@ -1187,7 +1204,7 @@
       { weekday: "long", day: "numeric", month: "long" },
       { weekday: "short", day: "numeric", month: "long" },
       { weekday: "short", day: "numeric", month: "short" }
-    ].map((opts) => new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "ru-RU", opts));
+    ].map((opts) => new Intl.DateTimeFormat(locale, opts));
 
     function capitalize(s) {
       return s.charAt(0).toUpperCase() + s.slice(1);
@@ -1205,7 +1222,11 @@
       const now = new Date();
       const hh = String(now.getHours()).padStart(2, "0");
       const mm = String(now.getMinutes()).padStart(2, "0");
-      setText(elClockHM, `${hh}:${mm}`);
+      const time = `${hh}:${mm}`;
+      if (elClockHM.textContent !== time) {
+        setText(elClockHM, time);
+        elClockHM.setAttribute("aria-label", `${time}, ${tr("Открыть настройки")}`);
+      }
 
       const dateKey = now.toDateString();
       if (force || dateKey !== lastDateKey) {
@@ -1260,7 +1281,7 @@
     function renderDuration(track) {
       const live = isLiveTrack(track);
       elProgressWrap.classList.toggle("live", live);
-      setText(elDuration, live ? (lang === "en" ? "Live" : "Эфир") : formatTime(track.duration));
+      setText(elDuration, live ? tr("Эфир") : formatTime(track.duration));
     }
     function drawProgress(sec, duration) {
       const ratio = duration > 0 ? sec / duration : 0;
@@ -1302,9 +1323,9 @@
     function renderRadio() {
       const r = state.radio;
       const freq = formatFreq(r.freq);
-      const title = r.station || freq || (lang === "en" ? "Radio" : "Радио");
+      const title = r.station || freq || tr("Радио");
       showTrackText(title, r.text || (r.station ? freq : ""));
-      setText(elSourceName, r.station && freq ? `${lang === "en" ? "Radio" : "Радио"} · ${freq}` : (lang === "en" ? "Radio" : "Радио"));
+      setText(elSourceName, r.station && freq ? `${tr("Радио")} · ${freq}` : tr("Радио"));
       setAmbient(`radio:${title}`, rgbFromTitle(title));
     }
 
@@ -1353,6 +1374,7 @@
     }
 
     let activeSocket = null;
+    if (inApp) sendFytCommand("LANGUAGE", lang);
     function sendFytCommand(cmd, value) {
       if (window.FytBridge && typeof window.FytBridge.onCommand === "function") {
         try {
@@ -1379,8 +1401,8 @@
 
     window.updateBluetoothMetadata = function(data) {
       if (!data) return;
-      const title = data.title || "Без названия";
-      const artist = data.artist || "Spotify";
+      const title = data.title || tr("Без названия");
+      const artist = data.artist || tr("Неизвестный исполнитель");
       demoTracks[0] = {
         title: title,
         artist: artist,
@@ -1459,12 +1481,12 @@
         elOutTemp.classList.toggle("stale-value", !fresh.fyt);
         const t = elOutTemp.textContent.replace(/°F?$/, "");
         const unit = elOutTemp.dataset.unit === "F" ? "°F" : "°C";
-        elOutTemp.setAttribute("aria-label", `Снаружи ${t} ${unit}${fresh.fyt ? "" : ", последнее известное значение"}`);
+        elOutTemp.setAttribute("aria-label", `${tr("Снаружи")} ${t} ${unit}${fresh.fyt ? "" : ", " + tr("последнее значение")}`);
       }
       const bs = !fresh.fyt;
       elBattery.classList.toggle("stale-value", bs);
       if (state.batteryLevel !== null) {
-        elBattery.setAttribute("aria-label", lang === "en" ? `Phone battery ${state.batteryLevel} of 5${bs ? ", last known value" : ""}` : `Заряд телефона ${state.batteryLevel} из 5${bs ? ", последнее известное значение" : ""}`);
+        elBattery.setAttribute("aria-label", `${tr("Заряд телефона")} ${state.batteryLevel} ${tr("из")} 5${bs ? ", " + tr("последнее значение") : ""}`);
       }
     }
 
@@ -1474,10 +1496,8 @@
       const warn = !stale && (v < VOLT_LOW || v > VOLT_HIGH);
       setText(elCarVoltage, label);
       elCarVoltage.classList.toggle("warn", warn);
-      elCarVoltage.setAttribute("aria-label",
-        lang === "en" ? (stale ? `Voltage: no fresh data, last ${label}` : warn ? `Voltage out of range: ${label}` : `Car voltage ${label}`)
-        : stale ? `Напряжение: нет свежих данных, последнее ${label}`
-        : warn ? `Напряжение вне нормы: ${label}` : `Напряжение бортовой сети ${label}`);
+      const status = stale ? tr("Последнее значение напряжения") : warn ? tr("Напряжение вне нормы") : tr("Напряжение бортовой сети");
+      elCarVoltage.setAttribute("aria-label", `${status} ${label}`);
     }
 
     function renderCarVoltage(raw) {
@@ -1503,7 +1523,7 @@
       // одно предупреждение на каждое падение: снова сработает, только когда напряжение вернётся в норму
       if (v < VOLT_ALERT && voltAlertArmed) {
         voltAlertArmed = false;
-        showVoltAlert(`${lang === "en" ? "Low voltage" : "Низкое напряжение"} · ${label}`);
+        showVoltAlert(`${tr("Низкое напряжение")} · ${label}`);
       } else if (v >= VOLT_LOW) {
         voltAlertArmed = true;
       }
@@ -1615,9 +1635,9 @@
 
     function formatDuration(ms) {
       const min = Math.floor(ms / 60000);
-      if (min < 1) return lang === "en" ? "< 1 min" : "< 1 мин";
-      if (min < 60) return `${min} ${lang === "en" ? "min" : "мин"}`;
-      return `${Math.floor(min / 60)} ${lang === "en" ? "h" : "ч"} ${String(min % 60).padStart(2, "0")} ${lang === "en" ? "min" : "мин"}`;
+      if (min < 1) return `< 1 ${tr("мин")}`;
+      if (min < 60) return `${min} ${tr("мин")}`;
+      return `${Math.floor(min / 60)} ${tr("ч")} ${String(min % 60).padStart(2, "0")} ${tr("мин")}`;
     }
 
     function formatHM(t) {
@@ -1626,7 +1646,7 @@
     }
 
     function formatSampleTime(t) {
-      return new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "ru-RU", {
+      return new Intl.DateTimeFormat(locale, {
         hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
       }).format(new Date(t));
     }
@@ -1691,8 +1711,8 @@
         svg += `<line x1="${f(cx)}" x2="${f(cx)}" y1="0" y2="168" stroke="var(--text-secondary)" stroke-opacity="0.5"/><circle cx="${f(cx)}" cy="${f(cy)}" r="3" fill="var(--text-primary)"/>`;
       }
       elVoltChart.innerHTML = svg;
-      setText(elVoltFrom, `${lang === "en" ? "from" : "с"} ${formatHM(t0)}`);
-      setText(document.getElementById("voltTo"), voltFollowLatest ? (lang === "en" ? "now" : "сейчас") : formatHM(t0 + span));
+      setText(elVoltFrom, `${tr("с")} ${formatHM(t0)}`);
+      setText(document.getElementById("voltTo"), voltFollowLatest ? tr("сейчас") : formatHM(t0 + span));
     }
 
     function inspectVoltAt(clientX, clientY) {
@@ -1791,12 +1811,12 @@
         elVoltNow.classList.remove("stale-value");
       } else if (lastVolt === null) {
         setText(elVoltNow, "–");
-        setText(elVoltState, "Нет данных от прошивки");
+        setText(elVoltState, tr("Нет данных от прошивки"));
       } else {
         setText(elVoltNow, `${lastVolt.toFixed(1)} V`);
         elVoltNow.classList.toggle("warn", !stale && (lastVolt < VOLT_LOW || lastVolt > VOLT_HIGH));
         elVoltNow.classList.toggle("stale-value", stale);
-        setText(elVoltState, stale ? "Нет свежих данных" : voltStateText(lastVolt));
+        setText(elVoltState, tr(stale ? "Нет свежих данных" : voltStateText(lastVolt)));
       }
       elVoltScroll.setAttribute("aria-valuetext", `${elVoltNow.textContent}, ${elVoltState.textContent}`);
     }
@@ -1823,9 +1843,7 @@
       setText(elVoltTrip, formatDuration(PanelLogic.tripDuration(trip, now)));
       setText(document.getElementById("voltRest"), trip.rest == null ? "–" : `${trip.rest.toFixed(1)} V`);
       setText(document.getElementById("voltCharging"), trip.charging == null ? "–" : `${trip.charging.toFixed(1)} V`);
-      setText(elVoltNote, lang === "en"
-        ? "Guide: battery at rest ~12.6 V · engine running 13.7–14.7 V"
-        : "Ориентир: АКБ в покое ~12,6 V · двигатель 13,7–14,7 V");
+      setText(elVoltNote, tr("Ориентир: АКБ в покое ~12,6 V · двигатель 13,7–14,7 V"));
     }
 
     function openVoltSheet() {
@@ -1874,27 +1892,27 @@
     let browserWeatherRequest = null;
     let citySearchId = 0;
     function weatherSource() { return weatherPlace ? `${weatherPlace.latitude},${weatherPlace.longitude}` : "geo"; }
-    function weatherStatus(ru, en) { document.getElementById("weatherStatus").textContent = lang === "en" ? en : ru; }
+    function weatherStatus(message) { document.getElementById("weatherStatus").textContent = tr(message); }
     function weatherUpdateStatus(weather) {
-      const time = new Date(weather.time).toLocaleString(lang === "en" ? "en-GB" : "ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-      const label = lang === "en" ? `Updated: ${time}` : `Обновлено: ${time}`;
+      const time = new Date(weather.time).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      const label = `${tr("Обновлено")}: ${time}`;
       const target = weather.source === "geo" || (!weather.source && !weatherPlace) ? "weatherGeoStatus" : "weatherStatus";
       document.getElementById(target).textContent = label;
     }
     function showWeatherError() {
       const target = weatherPlace ? "weatherStatus" : "weatherGeoStatus";
-      document.getElementById(target).textContent = lang === "en" ? "Could not load weather" : "Не удалось получить погоду";
+      document.getElementById(target).textContent = tr("Не удалось получить погоду");
     }
     function renderWeatherOptions() {
       document.getElementById("weatherOptions").classList.toggle("hidden", !weatherEnabled);
-      const label = weatherPlace ? weatherPlace.label : (lang === "en" ? "Current location" : "Текущее местоположение");
+      const label = weatherPlace ? weatherPlace.label : tr("Текущее местоположение");
       document.getElementById("weatherLocationLabel").textContent = label;
       document.getElementById("weatherSelected").textContent = label;
       let hasGeoWeather = false;
       try { const cached = JSON.parse(localStorage.getItem(WEATHER_KEY)); hasGeoWeather = !weatherPlace && !!cached && (cached.source || "geo") === "geo"; } catch (e) {}
       document.querySelector("#btnWeatherGeo span").textContent = hasGeoWeather
-        ? (lang === "en" ? "Refresh location" : "Обновить геолокацию")
-        : (lang === "en" ? "Use current location" : "Использовать геолокацию");
+        ? tr("Обновить геолокацию")
+        : tr("Использовать геолокацию");
     }
     function saveWeather(weather) {
       if (!weatherEnabled || !weather || !Number.isFinite(weather.temperature) || !Number.isFinite(weather.time)) return;
@@ -1910,7 +1928,7 @@
       elOutTemp.classList.remove("hidden");
       elOutTemp.classList.toggle("stale-value", stale);
       elOutTemp.textContent = `${temp < 0 ? "−" : ""}${Math.abs(temp)}°`;
-      elOutTemp.setAttribute("aria-label", lang === "en" ? `Open-Meteo weather ${temp} °C${stale ? ", last known value" : ""}` : `Погода Open-Meteo ${temp} °C${stale ? ", последнее значение" : ""}`);
+      elOutTemp.setAttribute("aria-label", `${tr("Погода Open-Meteo")} ${temp} °C${stale ? ", " + tr("последнее значение") : ""}`);
     }
     function refreshWeather() {
       renderWeatherOptions();
@@ -1927,7 +1945,7 @@
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${weatherPlace.latitude}&longitude=${weatherPlace.longitude}&current=temperature_2m`;
         browserWeatherRequest = fetch(url).then(response => { if (!response.ok) throw new Error("weather"); return response.json(); })
           .then(data => saveWeather({ temperature: data.current.temperature_2m, time: Date.now(), source }))
-          .catch(() => weatherStatus("Не удалось загрузить погоду", "Could not load weather"))
+          .catch(() => weatherStatus("Не удалось получить погоду"))
           .finally(() => { browserWeatherRequest = null; if (source !== weatherSource()) refreshWeather(); });
       }
     }
@@ -1937,7 +1955,7 @@
       weatherPlace = place;
       writeSetting("weatherPlace", JSON.stringify(place));
       document.getElementById("weatherCityResults").replaceChildren();
-      weatherStatus("", "");
+      weatherStatus("");
       document.getElementById("weatherGeoStatus").textContent = "";
       elOutTemp.classList.add("hidden");
       if (request) refreshWeather(); else renderWeatherOptions();
@@ -1946,10 +1964,10 @@
       if (!payload || payload.id !== citySearchId) return;
       const results = document.getElementById("weatherCityResults");
       results.replaceChildren();
-      if (payload.error) return weatherStatus("Не удалось найти город. Проверьте интернет.", "Could not search. Check your connection.");
+      if (payload.error) return weatherStatus("Не удалось найти город. Проверьте интернет.");
       const cities = Array.isArray(payload.results) ? payload.results : [];
-      if (!cities.length) return weatherStatus("Ничего не найдено", "No locations found");
-      weatherStatus("Выберите город", "Select a location");
+      if (!cities.length) return weatherStatus("Ничего не найдено");
+      weatherStatus("Выберите город");
       cities.forEach(city => {
         if (!Number.isFinite(city.latitude) || !Number.isFinite(city.longitude) || typeof city.name !== "string") return;
         const parts = [city.name, city.admin1, city.country].filter(Boolean);
@@ -1963,10 +1981,10 @@
     }
     function searchWeatherCity() {
       const query = document.getElementById("weatherCityInput").value.trim();
-      if (query.length < 2) return weatherStatus("Введите не менее двух букв", "Enter at least two letters");
+      if (query.length < 2) return weatherStatus("Введите не менее двух букв");
       const id = ++citySearchId;
       document.getElementById("weatherCityResults").replaceChildren();
-      weatherStatus("Поиск…", "Searching…");
+      weatherStatus("Поиск…");
       if (inApp) sendFytCommand("GEOCODE", JSON.stringify({ query, language: lang, id }));
       else {
         const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=${lang}&format=json`;
@@ -1997,8 +2015,7 @@
       elTrackBlock.classList.toggle("stale", other && !isRadio());
       if (!other) return;
       if (!isRadio()) {
-        const englishSources = { 2: "Call", 4: "DVD", 5: "AUX", 6: "TV", 7: "iPod", 8: "USB music", 9: "Video", 10: "Other player", 11: "Car radio", 12: "Car phone", 13: "Car USB", 14: "Dashcam" };
-        elSourceName.textContent = lang === "en" ? `Playing: ${englishSources[id] || SOURCE_NAMES[id]}` : `Звучит: ${SOURCE_NAMES[id]}`;
+        elSourceName.textContent = `${tr("Звучит")}: ${tr(SOURCE_NAMES[id])}`;
       }
       renderSwitchBt();
     }
@@ -2059,12 +2076,12 @@
       const show = !navigator.onLine && !zenEnabled && missing && !isRadio() && state.phoneConnected &&
         lyricsIndicator.classList.contains("hidden");
       offlineIndicator.classList.toggle("hidden", !show);
-      offlineIndicator.setAttribute("aria-label", lang === "en" ? "Offline: only saved artwork and lyrics are available" : "Нет интернета: доступны сохранённые обложки и тексты");
+      offlineIndicator.setAttribute("aria-label", tr("Нет интернета: доступны сохранённые обложки и тексты"));
     }
     window.addEventListener("offline", renderOffline);
     window.addEventListener("online", () => { renderOffline(); scheduleMedia(true); });
-    const MEDIA_PLACEHOLDER_TITLES = ["Bluetooth", "Без названия", "Untitled"];
-    const MEDIA_PLACEHOLDER_ARTISTS = ["Ожидание трека", "Waiting for a track"];
+    const MEDIA_PLACEHOLDER_TITLES = ["Bluetooth", "Без названия", "Untitled", tr("Без названия")];
+    const MEDIA_PLACEHOLDER_ARTISTS = ["Ожидание трека", "Waiting for a track", tr("Ожидание трека")];
     // Метаданные трека приходят несколькими сообщениями подряд: короткая пауза отсекает промежуточные пары «название + старый исполнитель»
     const MEDIA_SETTLE_MS = 350, MEDIA_SECONDARY_MS = 1500, COVER_DECODE_WAIT_MS = 300;
     let secondaryMedia = null, secondaryMediaTimer = null;
@@ -2254,10 +2271,10 @@
         if (!visible || (elPanelView.classList.contains("media-expanded") && !coverRevealTimer)) setCoverSlotVisible(visible);
       });
       lyricsIndicator.classList.toggle("hidden", !(!zenEnabled && coverPresent && lyricsEnabled && lyricRows.length > 0));
-      lyricsIndicator.setAttribute("aria-label", lang === "en" ? "Show lyrics" : "Показать текст песни");
+      lyricsIndicator.setAttribute("aria-label", tr("Показать текст песни"));
       renderOffline();
-      coverButton.setAttribute("aria-label", !lyricRows.length ? (lang === "en" ? "Album art" : "Обложка") : (lang === "en" ? "Show lyrics" : "Показать текст песни"));
-      coverMini.setAttribute("aria-label", lang === "en" ? "Hide lyrics" : "Скрыть текст песни");
+      coverButton.setAttribute("aria-label", !lyricRows.length ? tr("Обложка") : tr("Показать текст песни"));
+      coverMini.setAttribute("aria-label", tr("Скрыть текст песни"));
       if (showLyrics) renderLyrics(true);
     }
 
@@ -2670,14 +2687,14 @@
       syncProgress();
       if (inApp && p.phoneConnected === false && state.phoneConnected) {
         track.title = "Bluetooth";
-        track.artist = lang === "en" ? "Waiting for a track" : "Ожидание трека";
+        track.artist = tr("Ожидание трека");
         track.duration = 0;
         state.elapsedSec = 0;
       }
       // пустое название на паузе тоже не стираем: после возобновления телефон его часто не присылает повторно
       const metadataActive = "phoneConnected" in p ? p.phoneConnected : state.phoneConnected;
       if ("title" in p && PanelLogic.metadataValue(track.title, p.title, metadataActive) !== track.title) {
-        track.title = PanelLogic.metadataValue(track.title, p.title, metadataActive) || (lang === "en" ? "Untitled" : "Без названия");
+        track.title = PanelLogic.metadataValue(track.title, p.title, metadataActive) || tr("Без названия");
         track.rgb = rgbFromTitle(track.title + track.artist);
         state.elapsedSec = 0;
       }
@@ -3016,7 +3033,6 @@
 
     // Автоматическая тема: по фарам либо по времени устройства.
     const btnToggleTheme = document.getElementById("btnToggleTheme");
-    const tr = (ru, en) => lang === "en" ? en : ru;
     function inNightInterval(now, from, to) {
       const minute = now.getHours() * 60 + now.getMinutes();
       const parse = v => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
@@ -3030,11 +3046,11 @@
         (nightRule === "time" ? inNightInterval(new Date(), from, to) : state.headlights));
       if (state.themeMode === "auto" && nightRule === "headlights" && !state.headlights && state.systemDark === null) root.removeAttribute("data-theme");
       else root.setAttribute("data-theme", dark || (state.themeMode === "auto" && nightRule === "headlights" && !state.headlights && state.systemDark === true) ? "dark" : "light");
-      const labels = { auto: tr("Авто", "Auto"), light: tr("Светлая", "Light"), dark: tr("Тёмная", "Dark") };
+      const labels = { auto: tr("Авто"), light: tr("Светлая"), dark: tr("Тёмная") };
       document.getElementById("themeValue").textContent = labels[state.themeMode] || labels.auto;
-      btnToggleTheme.textContent = `${tr("Тема", "Theme")}: ${labels[state.themeMode] || labels.auto}`;
+      btnToggleTheme.textContent = `${tr("Тема")}: ${labels[state.themeMode] || labels.auto}`;
       document.getElementById("autoThemeOptions").classList.toggle("hidden", state.themeMode !== "auto");
-      document.getElementById("nightRuleValue").textContent = nightRule === "time" ? tr("По времени", "By time") : tr("По фарам", "Headlights");
+      document.getElementById("nightRuleValue").textContent = nightRule === "time" ? tr("По времени") : tr("По фарам");
       document.getElementById("nightTimeRow").classList.toggle("hidden", nightRule !== "time");
       if (document.activeElement !== document.getElementById("nightFrom")) document.getElementById("nightFrom").value = from;
       if (document.activeElement !== document.getElementById("nightTo")) document.getElementById("nightTo").value = to;
@@ -3072,13 +3088,13 @@
     document.getElementById("btnWeatherGeo").addEventListener("click", () => {
       selectWeatherPlace(null, false);
       if (inApp) sendFytCommand("WEATHER_GEO_PERMISSION");
-      else document.getElementById("weatherGeoStatus").textContent = lang === "en" ? "Choose a city in the preview" : "В предпросмотре выберите город";
+      else document.getElementById("weatherGeoStatus").textContent = tr("В предпросмотре выберите город");
     });
     document.getElementById("btnCitySearch").addEventListener("click", searchWeatherCity);
     document.getElementById("weatherCityInput").addEventListener("keydown", e => { if (e.key === "Enter") searchWeatherCity(); });
-    document.getElementById("languageValue").textContent = lang === "en" ? "English" : "Русский";
+    document.getElementById("languageValue").textContent = language.name;
     document.getElementById("btnLanguage").addEventListener("click", () => {
-      writeSetting("language", lang === "en" ? "ru" : "en");
+      writeSetting("language", language.next);
       try { sessionStorage.setItem("openSettingsAfterLanguage", "1"); } catch (e) {}
       location.reload();
     });
@@ -3107,22 +3123,22 @@
       document.getElementById("btnUpdate").dataset.state = s;
       document.getElementById("appVersion").textContent = update.current;
       elUpdateStatus.textContent = {
-        idle: tr("Проверить обновления", "Check for updates"),
-        checking: tr("Проверяем…", "Checking…"),
-        latest: tr("Последняя версия", "Up to date"),
-        available: tr(`Установить ${update.version}`, `Install ${update.version}`),
-        downloading: tr(`Загрузка ${update.progress || 0}%`, `Downloading ${update.progress || 0}%`),
-        permission: tr("Нужно разрешение", "Permission needed"),
-        installing: tr("Установка…", "Installing…"),
-        error: tr("Повторить", "Try again")
+        idle: tr("Проверить обновления"),
+        checking: tr("Проверяем…"),
+        latest: tr("Последняя версия"),
+        available: `${tr("Установить")} ${update.version}`,
+        downloading: `${tr("Загрузка")} ${update.progress || 0}%`,
+        permission: tr("Нужно разрешение"),
+        installing: tr("Установка…"),
+        error: tr("Повторить")
       }[s];
       let note = "";
       if (s === "available") note = releaseNotes(update.notes);
-      else if (s === "permission") note = tr("Разрешите Dashphonic устанавливать приложения и вернитесь назад: установка продолжится сама.", "Allow Dashphonic to install apps, then go back. The update continues on its own.");
-      else if (s === "error" && update.reason === "signature") note = tr("Файл подписан другим ключом. Удалите приложение и поставьте APK со страницы релизов.", "The file is signed with a different key. Uninstall the app and install the APK from the releases page.");
-      else if (s === "error" && update.reason === "version") note = tr("В релизе лежит сборка не новее установленной. Сообщите об этом на странице проекта.", "The release contains a build that is not newer than the installed one. Please report it on the project page.");
-      else if (s === "error" && update.reason === "installer") note = tr("На магнитоле нет установщика приложений. Скачайте APK со страницы релизов и поставьте его вручную.", "This head unit has no app installer. Download the APK from the releases page and install it manually.");
-      else if (s === "error") note = tr("Не удалось проверить или загрузить обновление. Проверьте интернет и попробуйте снова.", "Could not check or download the update. Check your connection and try again.");
+      else if (s === "permission") note = tr("Разрешите установку приложений из Dashphonic и вернитесь в приложение.");
+      else if (s === "error" && update.reason === "signature") note = tr("Подпись APK отличается. Для обновления нужен APK с той же подписью.");
+      else if (s === "error" && update.reason === "version") note = tr("Эта версия уже установлена или устарела.");
+      else if (s === "error" && update.reason === "installer") note = tr("Установщик не найден. Откройте APK через файловый менеджер магнитолы.");
+      else if (s === "error") note = tr("Не удалось проверить или загрузить обновление. Проверьте интернет и попробуйте снова.");
       elUpdateNote.textContent = note;
       elUpdateNote.classList.toggle("hidden", !note);
       if (s === "available" && readSetting("updateSeen", "") !== update.version) showUpdateToast();
@@ -3130,9 +3146,9 @@
     }
     function showUpdateToast() {
       writeSetting("updateSeen", update.version);
-      document.getElementById("updateToastTitle").textContent = tr(`Вышла версия ${update.version}`, `Version ${update.version} is out`);
-      document.getElementById("updateToastSub").textContent = tr("Нажмите, чтобы обновить", "Tap to update");
-      document.getElementById("updateToastClose").setAttribute("aria-label", tr("Скрыть", "Dismiss"));
+      document.getElementById("updateToastTitle").textContent = `${tr("Доступна версия")} ${update.version}`;
+      document.getElementById("updateToastSub").textContent = tr("Нажмите, чтобы обновить");
+      document.getElementById("updateToastClose").setAttribute("aria-label", tr("Скрыть"));
       setUpdateToast(true);
       clearTimeout(updateToastTimer);
       updateToastTimer = setTimeout(() => setUpdateToast(false), 8000);
@@ -3154,7 +3170,7 @@
       receiveUpdate({ state: "checking" });
       if (inApp) return sendFytCommand("UPDATE_CHECK");
       // превью: имитация найденного релиза и загрузки
-      setTimeout(() => receiveUpdate(update.current === "1.0.1" ? { state: "latest" } : { state: "available", version: "1.0.1", notes: "## Обновление\n- Пример описания для предпросмотра" }), 700);
+      setTimeout(() => receiveUpdate(update.current === "1.0.1" ? { state: "latest" } : { state: "available", version: "1.0.1", notes: tr("Пример описания для предпросмотра") }), 700);
     }
     function installUpdate() {
       if (inApp) return sendFytCommand("UPDATE_INSTALL");
@@ -3213,7 +3229,7 @@
     const deviceName = dev => btAliases.get(aliasKey(dev.addr))?.alias || dev.name;
     function saveBtAliases() { writeSetting("btAliases", JSON.stringify(Array.from(btAliases.entries()))); }
     function connectedPhoneLabel() {
-      if (!state.phoneName) return lang === "en" ? "Phone connected" : "Телефон подключён";
+      if (!state.phoneName) return tr("Телефон подключён");
       return PanelLogic.connectedPhoneName(state.phoneName, btDevices.paired.values(), btAliases);
     }
 
@@ -3223,7 +3239,7 @@
       // без списка сопряжённых прозвище не сопоставить, а сама прошивка его не присылает
       if (inApp && on && !pairedRequested && !btDevices.paired.size) { pairedRequested = true; sendFytCommand("BT_PAIRED"); }
       elDeviceBtn.classList.toggle("off", !on);
-      elDeviceLabel.textContent = on ? connectedPhoneLabel() : (lang === "en" ? "Connect phone" : "Подключить телефон");
+      elDeviceLabel.textContent = on ? connectedPhoneLabel() : tr("Подключить телефон");
       renderBattery();
       renderSwitchBt();
       // неудача снимается, когда подключился любой телефон: целевой позже таймаута или другой вместо него
@@ -3254,7 +3270,7 @@
       if (map.size === 0) {
         const empty = document.createElement("div");
         empty.className = "bt-empty";
-        empty.textContent = emptyText;
+        empty.textContent = tr(emptyText);
         el.append(empty);
         return;
       }
@@ -3271,14 +3287,14 @@
         const [text, tone] = deviceStatus(dev);
         const status = document.createElement("span");
         status.className = `status ${tone}`;
-        status.textContent = text;
+        status.textContent = tr(text);
         connect.append(name, status);
         row.append(connect);
         if (map === btDevices.paired) {
           const edit = document.createElement("button");
           edit.type = "button";
           edit.className = "bt-rename";
-          edit.setAttribute("aria-label", lang === "en" ? `Rename ${deviceName(dev)}` : `Изменить имя ${deviceName(dev)}`);
+          edit.setAttribute("aria-label", `${tr("Изменить имя")} ${deviceName(dev)}`);
           edit.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg>';
           edit.addEventListener("click", event => { event.stopPropagation(); openBtRename(dev); });
           row.append(edit);
@@ -3314,7 +3330,7 @@
 
     function setDiscovering(on) {
       discovering = on;
-      setText(document.getElementById("discoverLabel"), on ? "Остановить" : "Найти");
+      setText(document.getElementById("discoverLabel"), on ? tr("Остановить") : tr("Найти"));
       elBtnDiscover.classList.toggle("busy", on);
       if (sheetOpen) renderBtLists();
     }
@@ -3364,8 +3380,8 @@
         suppressPairedClick = true;
         if (dx > 0) openBtRename(device);
         else if (inApp) {
-          window.alert(lang === "en" ? "Remove this device in the head unit's Bluetooth settings." : "Удалите устройство в настройках Bluetooth магнитолы.");
-        } else if (window.confirm(lang === "en" ? `Remove ${deviceName(device)} from the preview?` : `Удалить ${deviceName(device)} из предпросмотра?`)) {
+          window.alert(tr("Удалите устройство в настройках Bluetooth магнитолы."));
+        } else if (window.confirm(`${tr("Удалить из предпросмотра")} «${deviceName(device)}»?`)) {
           previewRemovedDevices.add(device.addr);
           btDevices.paired.delete(device.addr);
           renderBtLists();
@@ -3559,7 +3575,7 @@
     }
     function openFontSheet(group) {
       activeFontGroup = group;
-      const title = group === "main" ? tr("Основной шрифт", "Main font") : tr("Шрифт таймингов", "Timing font");
+      const title = group === "main" ? tr("Основной шрифт") : tr("Шрифт таймингов");
       document.getElementById("fontSheetTitle").textContent = title;
       elFontOptions.setAttribute("aria-label", title);
       renderFontOptions();
@@ -3631,6 +3647,7 @@
       if (sessionStorage.getItem("openSettingsAfterLanguage") === "1") {
         sessionStorage.removeItem("openSettingsAfterLanguage");
         showSetupPanel();
+        document.getElementById("btnLanguage").focus();
       }
     } catch (e) {}
 
@@ -3639,7 +3656,7 @@
       if (state.splitPreview) document.getElementById("btnTogglePreviewFrame").click();
       const full = document.documentElement.classList.toggle("preview-full");
       btnPreviewFull.setAttribute("aria-pressed", String(full));
-      btnPreviewFull.textContent = full ? tr("Обычный размер", "Panel size") : tr("Полный экран", "Full screen");
+      btnPreviewFull.textContent = full ? tr("Обычный размер") : tr("Полный экран");
       showCarPanel();
     });
     document.getElementById("btnTogglePreviewFrame").addEventListener("click", () => {
@@ -3664,8 +3681,8 @@
     });
 
     document.getElementById("btnApplyTestTrack").addEventListener("click", () => {
-      const title = document.getElementById("inputTestTitle").value.trim() || "Без названия";
-      const artist = document.getElementById("inputTestArtist").value.trim() || "Неизвестный исполнитель";
+      const title = document.getElementById("inputTestTitle").value.trim() || tr("Без названия");
+      const artist = document.getElementById("inputTestArtist").value.trim() || tr("Неизвестный исполнитель");
       window.updateBluetoothMetadata({
         title: title,
         artist: artist,
@@ -3676,53 +3693,6 @@
       showCarPanel();
     });
 
-    if (lang === "en") {
-      const translations = {
-        "Плеер":"Player", "Полный экран":"Full screen", "Обычный размер":"Panel size", "Настройки":"Settings", "Открыть настройки":"Open settings", "Назад":"Back",
-        "Экран":"Display", "Шрифты":"Fonts", "Основной шрифт":"Main font", "Шрифт таймингов":"Timing font", "Тема":"Theme", "Ночной режим":"Night mode", "По времени":"By time", "По фарам":"Headlights",
-        "С":"From", "До":"To", "Начало ночного режима":"Night mode start", "Конец ночного режима":"Night mode end",
-        "Zen-режим":"Zen mode", "Музыка":"Music", "Обложки":"Album art", "Текст песни":"Lyrics", "Показать текст песни":"Show lyrics", "Есть текст песни":"Lyrics available", "Общие":"General", "Погода":"Weather", "Язык":"Language",
-        "Пауза при заднем ходе":"Pause in reverse",
-        "Время на графике напряжения":"Time on the voltage chart",
-        "Длительность поездки, мин":"Trip duration, min", "Показать поездку":"Preview trip",
-        "Местоположение":"Location", "Для погоды":"For weather", "Или выберите город":"Or choose a city", "Использовать геолокацию":"Use current location", "Геолокация":"Use location", "Указать город":"Enter a city", "Источник:":"Source:", "Текущее местоположение":"Current location", "По текущему местоположению":"Use current location", "Разрешить геолокацию":"Allow location access", "Или укажите город":"Or enter a city", "Название города":"City name", "Например, Казань…":"For example, Kazan…",
-        "Open-Meteo использует местоположение и интернет.":"Open-Meteo uses your location and internet connection.",
-        "Предпросмотр":"Preview", "Пропустить":"Skip", "Далее":"Next", "Приложение":"App", "Проверять обновления":"Check for updates automatically", "Как пользоваться":"How to use", "Название трека":"Track title", "Исполнитель":"Artist", "Обновить трек":"Update track",
-        "Bluetooth":"Bluetooth", "Имя устройства":"Device name", "Имя в приложении":"Name in this app", "Название изменится только в этом приложении.":"The name changes only in this app.", "Сохранить":"Save", "Сопряжённые":"Paired devices", "Поблизости":"Nearby", "Найти":"Find", "Остановить":"Stop",
-        "Продолжать музыку после запуска машины":"Resume music after starting the car", "Подключить телефон":"Connect phone",
-        "Телефон подключён":"Phone connected", "Нет сопряжённых устройств":"No paired devices", "Ищем устройства…":"Searching for devices…",
-        "Нажмите «Найти», чтобы увидеть новые устройства":"Tap Find to search for new devices", "Подключение…":"Connecting…", "Не удалось":"Failed", "Подключено":"Connected",
-        "Напряжение":"Voltage", "Минимум":"Minimum", "Максимум":"Maximum", "В пути":"Trip", "До зарядки":"Before charging", "При зарядке":"Charging",
-        "сейчас":"now", "Нет данных от прошивки":"No data from head unit", "Нет свежих данных":"No recent data",
-        "Высокое напряжение":"High voltage", "Низкое напряжение":"Low voltage", "Перезаряд":"High voltage", "Идёт зарядка":"Charging", "Зарядки нет":"Not charging", "Аккумулятор разряжен":"Low battery voltage",
-        "График появится через пару минут поездки, когда прошивка пришлёт несколько значений.":"The chart appears after a few voltage readings.",
-        "До зарядки: последнее значение ниже 13 V до первого значения выше 13.5 V. Это ориентир, а не диагностика АКБ.":"Before charging: the last reading below 13 V before the first reading above 13.5 V. This is not a battery diagnosis.",
-        "Связь с прошивкой пропала: показаны последние полученные значения.":"Connection lost. Showing the last received readings.",
-        "Предыдущий трек":"Previous track", "Следующий трек":"Next track", "Воспроизведение / Пауза":"Play / Pause", "Полоса громкости":"Volume",
-        "Слушать Bluetooth":"Listen to Bluetooth", "Радио":"Radio", "Ожидание трека":"Waiting for a track", "Без названия":"Untitled", "Неизвестный исполнитель":"Unknown artist",
-        "Левая часть экрана (70%)":"Left side of screen (70%)", "Навигация · 70%":"Navigation · 70%", "Прибытие":"Arrival",
-        "Напряжение бортовой сети":"Car voltage", "Заряд телефона":"Phone battery", "График напряжения за поездку":"Trip voltage chart"
-      };
-      function translateNode(node) {
-        if (node.nodeType === Node.TEXT_NODE) {
-          if (node.parentElement && node.parentElement.closest("#trackText, #clockDateStr")) return;
-          const original = node.nodeValue, trimmed = original.trim(), replacement = translations[trimmed];
-          if (replacement && replacement !== trimmed) node.nodeValue = original.replace(trimmed, replacement);
-        } else if (node.nodeType === Node.ELEMENT_NODE) {
-          for (const attr of ["aria-label", "placeholder"]) {
-            const value = node.getAttribute(attr);
-            if (translations[value]) node.setAttribute(attr, translations[value]);
-          }
-          node.childNodes.forEach(translateNode);
-        }
-      }
-      translateNode(document.body);
-      new MutationObserver(records => records.forEach(record => {
-        if (record.type === "characterData") translateNode(record.target);
-        else record.addedNodes.forEach(translateNode);
-      })).observe(document.body, { childList: true, characterData: true, subtree: true });
-    }
-
     // --- ОБУЧЕНИЕ: при первом запуске и из настроек ---
     const ART = {
       swipe: '<path d="M18 60h84M30 48 18 60l12 12M90 48l12 12-12 12" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="60" r="11" fill="currentColor"/>',
@@ -3732,18 +3702,18 @@
       clock: '<circle cx="60" cy="60" r="40" fill="none" stroke="currentColor" stroke-width="5"/><path d="M60 36v24l16 10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'
     };
     const ONBOARDING_STEPS = [
-      { art: "logo", title: tr("Это Dashphonic", "This is Dashphonic"),
-        text: tr("Музыка, часы и погода на экране магнитолы.", "Music, clock and weather on your head unit.") },
-      { art: "swipe", title: tr("Треки", "Tracks"),
-        text: tr("Свайп влево включает следующий трек, вправо предыдущий. Двойное касание ставит паузу.", "Swipe left for the next track, right for the previous one. Double-tap to pause.") },
-      { art: "volume", title: tr("Громкость", "Volume"),
-        text: tr("Проведите двумя пальцами вверх или вниз. Громкость также можно изменить полосой внизу.", "Swipe up or down with two fingers. You can also use the volume bar at the bottom.") },
-      { art: "lyrics", title: tr("Текст песни", "Lyrics"),
-        text: tr("Если текст доступен, коснитесь обложки, чтобы его открыть. Маленькая обложка вернёт плеер.", "When lyrics are available, tap the cover to open them. Tap the small cover to return.") },
-      { art: "voltage", title: tr("Напряжение", "Voltage"),
-        text: tr("Нажмите на напряжение, чтобы открыть график за текущую поездку.", "Tap the voltage to see a chart for the current trip.") },
-      { art: "clock", title: tr("Настройки", "Settings"),
-        text: tr("Нажмите на часы, чтобы открыть настройки. Строка телефона внизу открывает Bluetooth.", "Tap the clock for settings. The phone row at the bottom opens Bluetooth.") }
+      { art: "logo", title: tr("Это Dashphonic"),
+        text: tr("Музыка, часы и погода на экране магнитолы.") },
+      { art: "swipe", title: tr("Треки"),
+        text: tr("Проведите влево для следующего трека, вправо для предыдущего. Двойное касание ставит музыку на паузу или продолжает её.") },
+      { art: "volume", title: tr("Громкость"),
+        text: tr("Проведите двумя пальцами вверх или вниз. Громкость также можно изменить полосой внизу.") },
+      { art: "lyrics", title: tr("Текст песни"),
+        text: tr("Если текст доступен, коснитесь обложки, чтобы его открыть. Маленькая обложка вернёт плеер.") },
+      { art: "voltage", title: tr("Напряжение"),
+        text: tr("Нажмите на напряжение, чтобы открыть график за текущую поездку.") },
+      { art: "clock", title: tr("Настройки"),
+        text: tr("Нажмите на часы, чтобы открыть настройки. Строка телефона внизу открывает Bluetooth.") }
     ];
     const elOnboarding = document.getElementById("onboarding");
     const btnOnboardingNext = document.getElementById("btnOnboardingNext");
@@ -3756,7 +3726,7 @@
         : `<svg viewBox="0 0 120 120">${ART[step.art]}</svg>`;
       document.getElementById("onboardingTitle").textContent = step.title;
       document.getElementById("onboardingText").textContent = step.text;
-      btnOnboardingNext.textContent = onboardingIndex === ONBOARDING_STEPS.length - 1 ? tr("Начать", "Start") : tr("Далее", "Next");
+      btnOnboardingNext.textContent = onboardingIndex === ONBOARDING_STEPS.length - 1 ? tr("Начать") : tr("Далее");
     }
     function openOnboarding() {
       showCarPanel();

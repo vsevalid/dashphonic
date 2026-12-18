@@ -46,6 +46,13 @@ android {
         }
     }
 
+    // The panel language can differ from the head unit's system language.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     buildFeatures {
         aidl = true
         buildConfig = true

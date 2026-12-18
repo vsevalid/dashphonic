@@ -3,6 +3,9 @@ package app.sidewave
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -40,8 +43,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
-    private lateinit var fytBridge: FytIpcBridge
-    private lateinit var mediaSession: BluetoothMediaSession
+    @Volatile private var playback: BluetoothMediaSessionService? = null
+    private var bound = false
+    private val receivePatch: (JSONObject) -> Unit = { patch ->
+        if (pageReady && !isFinishing && !isDestroyed) pushPatch(patch)
+    }
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val service = (binder as BluetoothMediaSessionService.LocalBinder).service
+            playback = service
+            service.attach(receivePatch)
+            if (webView.url == null) webView.loadUrl("file:///android_asset/panel.html")
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            playback = null
+            receivePatch(JSONObject().put("fyt", false))
+        }
+    }
     private lateinit var mediaLookup: MediaLookup
     private lateinit var updater: AppUpdater
     private val weatherExecutor = Executors.newSingleThreadExecutor()
@@ -55,7 +74,6 @@ class MainActivity : AppCompatActivity() {
 
     // Сервис FYT присылает состояние раньше, чем страница успевает определить fytPatch
     private var pageReady = false
-    private val latestFytState = JSONObject()
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,7 +105,7 @@ class MainActivity : AppCompatActivity() {
                     pageReady = true
                     pushTheme(resources.configuration)
                     pushPatch(JSONObject().put("app", JSONObject().put("version", BuildConfig.VERSION_NAME).put("repo", BuildConfig.GITHUB_REPO)))
-                    if (latestFytState.length() > 0) pushPatch(latestFytState)
+                    playback?.sendSnapshot()
                     if (BuildConfig.DEBUG || BuildConfig.DIAGNOSTICS) {
                         view.evaluateJavascript("JSON.stringify({patch:typeof window.fytPatch,theme:typeof window.setSystemTheme,bridge:typeof window.FytBridge,width:innerWidth,height:innerHeight})") {
                             Log.d(TAG, "WebView ready: $it")
@@ -118,7 +136,7 @@ class MainActivity : AppCompatActivity() {
         }
         setContentView(webView)
         mediaLookup = MediaLookup(this, onArtwork = { title, artist, bitmap ->
-            runOnUiThread { if (!isFinishing && !isDestroyed) mediaSession.setArtwork(title, artist, bitmap) }
+            runOnUiThread { if (!isFinishing && !isDestroyed) playback?.setArtwork(title, artist, bitmap) }
         }) { result ->
             runOnUiThread { if (!isFinishing && !isDestroyed && pageReady) pushPatch(JSONObject().put("mediaLookup", result)) }
         }
@@ -127,27 +145,14 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { if (!isFinishing && !isDestroyed && pageReady) pushPatch(JSONObject().put("update", update)) }
         }
 
-        fytBridge = FytIpcBridge(this) { patch ->
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                mediaSession.update(patch)
-                patch.keys().forEach { key ->
-                    if (key != "btDevice" && key != "btDiscoverEnd") latestFytState.put(key, patch.get(key))
-                }
-                if (pageReady) pushPatch(patch)
-            }
-        }
-
-        mediaSession = BluetoothMediaSession(this, fytBridge)
-        FytBroadcastReceiver.activeBridge = fytBridge
-        fytBridge.bindFytService()
-
         webView.addJavascriptInterface(object {
             @JavascriptInterface
             fun onCommand(cmd: String, value: String) {
                 // вызов с потока JavaBridge мог уже лететь, когда активити закрылась и остановила executors
                 if (isDestroyed) return
+                val fytBridge = playback?.bridge ?: return
                 when (cmd) {
+                    "LANGUAGE" -> runOnUiThread { playback?.setLanguage(value) }
                     "PLAY" -> fytBridge.play()
                     "BT_SOURCE" -> fytBridge.playBt()
                     "PAUSE" -> fytBridge.pause()
@@ -160,7 +165,7 @@ class MainActivity : AppCompatActivity() {
                     "BT_CONNECT" -> fytBridge.connectDevice(value)
                     "MEDIA_ART_ENABLED" -> {
                         mediaLookup.configure("art", value == "1")
-                        runOnUiThread { mediaSession.enableArtwork(value == "1") }
+                        runOnUiThread { playback?.enableArtwork(value == "1") }
                     }
                     "MEDIA_LYRICS_ENABLED" -> mediaLookup.configure("lyrics", value == "1")
                     "MEDIA_ART" -> mediaLookup.request("art", value)
@@ -179,15 +184,22 @@ class MainActivity : AppCompatActivity() {
             }
 
             @JavascriptInterface
-            fun debugState(): String = JSONObject(fytBridge.debugState())
+            fun debugState(): String = JSONObject(playback?.bridge?.debugState() ?: "{}")
                 .put("app", JSONObject()
                     .put("version", BuildConfig.VERSION_NAME)
                     .put("debug", BuildConfig.DEBUG))
                 .toString()
         }, "FytBridge")
 
-        // Загружаем локальный интерфейс из assets (100% офлайн)
-        webView.loadUrl("file:///android_asset/panel.html")
+        val service = Intent(this, BluetoothMediaSessionService::class.java)
+        bound = bindService(service, connection, BIND_AUTO_CREATE)
+        if (bound) {
+            try {
+                startService(service)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Using bound playback service only", e)
+            }
+        } else webView.loadUrl("file:///android_asset/panel.html")
     }
 
     private fun cancelWeather() {
@@ -324,7 +336,7 @@ class MainActivity : AppCompatActivity() {
         val query = data.optString("query").trim()
         val id = data.optInt("id", -1)
         if (query.length !in 2..100 || id < 0) return
-        val language = if (data.optString("language") == "en") "en" else "ru"
+        val language = data.optString("language").takeIf { it in setOf("ru", "en", "uk", "ro") } ?: "ru"
         weatherExecutor.execute {
             val result = JSONObject().put("id", id)
             try {
@@ -377,12 +389,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        FytBroadcastReceiver.activeBridge = null
+        playback?.detach(receivePatch)
+        playback = null
+        if (bound) unbindService(connection)
         pageReady = false
         webView.removeJavascriptInterface("FytBridge")
         webView.destroy()
-        mediaSession.release()
-        fytBridge.unbindFytService()
         cancelWeather()
         weatherExecutor.shutdownNow()
         mediaLookup.close()

@@ -1,7 +1,6 @@
 package app.sidewave
 
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadata
@@ -9,11 +8,14 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import org.json.JSONObject
 
-internal class BluetoothMediaSession(private val context: Context, private val bridge: FytIpcBridge) {
+internal class BluetoothMediaSession(private val context: BluetoothMediaSessionService, private val bridge: FytIpcBridge) {
     private val track = BluetoothPlayback(FytIpcBridge.APP_ID_BTAV)
     private var session: MediaSession? = null
     private var artwork: Bitmap? = null
     private var artworkEnabled = false
+    val active get() = session?.isActive == true
+    private val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE)
 
     private val controls = object : MediaSession.Callback() {
         override fun onPlay() = send(FytIpcBridge.C_BTAV_PLAY)
@@ -41,7 +43,8 @@ internal class BluetoothMediaSession(private val context: Context, private val b
         }
         val fresh = session == null
         val current = session ?: createSession().also { session = it }
-        if (fresh || changed || oldAlbum != track.album || oldDuration != track.durationMs) publishMetadata()
+        val metadataChanged = fresh || changed || oldAlbum != track.album || oldDuration != track.durationMs
+        if (metadataChanged) publishMetadata()
         if (fresh || patch.has("positionSec") || oldPlaying != track.playing || oldTitle != track.title) {
             val state = if (track.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
             current.setPlaybackState(PlaybackState.Builder()
@@ -52,12 +55,12 @@ internal class BluetoothMediaSession(private val context: Context, private val b
                 .build())
         }
         if (fresh) current.isActive = true
+        if (metadataChanged || oldPlaying != track.playing) updateNotification()
     }
 
     private fun createSession() = MediaSession(context, "Dashphonic").apply {
         setCallback(controls)
-        setSessionActivity(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE))
+        setSessionActivity(open)
     }
 
     fun enableArtwork(enabled: Boolean) {
@@ -65,6 +68,7 @@ internal class BluetoothMediaSession(private val context: Context, private val b
         if (!enabled && artwork != null) {
             artwork = null
             publishMetadata()
+            updateNotification()
         }
     }
 
@@ -73,10 +77,20 @@ internal class BluetoothMediaSession(private val context: Context, private val b
             artist != track.artist.substringBefore(" • ").trim().take(200)) return
         artwork = bitmap
         publishMetadata()
+        updateNotification()
+    }
+
+    fun updateNotification() {
+        session?.let { context.showPlayer(it.sessionToken, open, track, artwork) }
     }
 
     private fun publishMetadata() {
         session?.setMetadata(MediaMetadata.Builder().apply {
+            if (track.title.isNotBlank()) {
+                putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, track.title.take(512))
+                putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, track.artist.take(512))
+                putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, track.album.take(512))
+            }
             putString(MediaMetadata.METADATA_KEY_TITLE, track.title.take(512))
             putString(MediaMetadata.METADATA_KEY_ARTIST, track.artist.take(512))
             putString(MediaMetadata.METADATA_KEY_ALBUM, track.album.take(512))
@@ -93,6 +107,7 @@ internal class BluetoothMediaSession(private val context: Context, private val b
             isActive = false
             setCallback(null)
             release()
+            context.hidePlayer()
         }
         session = null
     }
