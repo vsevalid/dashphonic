@@ -108,7 +108,7 @@ class FytIpcBridge(
         // Списки устройств приходят по одному элементу: повтор последнего значения при регистрации не нужен
         val BT_LIST_CODES = intArrayOf(U_PAIR_LIST, U_SEARCH_LIST)
         val BT_CODES = intArrayOf(
-            U_BTAV_ID3_TITLE, U_BTAV_ID3_ARTIST, U_BTAV_TOTAL_TIME, U_PHONE_NAME, U_PHONE_STATE, U_BTAV_PLAY_STATE,
+            U_PHONE_STATE, U_PHONE_NAME, U_BTAV_ID3_TITLE, U_BTAV_ID3_ARTIST, U_BTAV_TOTAL_TIME, U_BTAV_PLAY_STATE,
             U_HFP, U_BTAV_ID3_ALBUM, U_BTAV_PLAY_TIME, U_A2DP_SINK_STATE, U_PHONE_BATTERY
         )
         val SOUND_CODES = intArrayOf(U_SOUND_VOL, U_SOUND_MUTE)
@@ -182,9 +182,22 @@ class FytIpcBridge(
     // Последние сырые значения по коду: для отладки через WebView devtools (FytBridge.debugState)
     private val raw = ConcurrentHashMap<String, String>()
 
+    private fun clearPhone() {
+        phoneConnected = false
+        if (playing) playingStoppedAt = SystemClock.elapsedRealtime()
+        playing = false
+        titleKnown = false
+        lastPositionMs = -1
+        lastPositionAt = 0L
+    }
+
     private val btCallback = object : IModuleCallback.Stub() {
         override fun update(updateCode: Int, ints: IntArray?, flts: FloatArray?, strs: Array<out String>?) {
+            if (!serviceConnected) return
             remember("bt", updateCode, ints, strs)
+            // При отключённом телефоне поиск и список сопряжённых устройств продолжают работать.
+            if (phoneState != -1 && !phoneConnected && updateCode != U_PHONE_STATE &&
+                updateCode !in BT_LIST_CODES && updateCode != U_HFP && updateCode != U_A2DP_SINK_STATE) return
             val i0 = ints?.firstOrNull()
             val s0 = strs?.firstOrNull()?.trim()
             val patch = JSONObject()
@@ -223,11 +236,21 @@ class FytIpcBridge(
                 U_PHONE_STATE -> i0?.let {
                     phoneState = it
                     val connected = it in PHONE_CONNECTED_STATES
-                    if (connected != phoneConnected) handler.post { musicInfoAttemptsLeft = MUSIC_INFO_ATTEMPTS }
-                    if (connected && !phoneConnected) scheduleTrackRefresh()
-                    phoneConnected = connected
-                    patch.put("phoneConnected", phoneConnected)
-                    handler.post { if (it != 2) reversePause.cancel(); evaluateReversePause() }
+                    val changed = connected != phoneConnected
+                    if (connected) phoneConnected = true else clearPhone()
+                    patch.put("phoneConnected", connected)
+                    handler.post {
+                        if (changed) {
+                            musicInfoAttemptsLeft = MUSIC_INFO_ATTEMPTS
+                            musicInfoAskedAt = 0L
+                            if (connected) scheduleTrackRefresh() else {
+                                handler.removeCallbacks(refreshTrackLater)
+                                cancelPendingBtCommands()
+                            }
+                        }
+                        if (it != 2) reversePause.cancel()
+                        evaluateReversePause()
+                    }
                 }
                 U_PHONE_NAME -> patch.put("phoneName", s0.orEmpty())
                 // формат строки в прошивке не описан: страница разбирает её сама
@@ -366,11 +389,20 @@ class FytIpcBridge(
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            reverseInput = null
-            phoneState = -1
-            handler.post { reversePause.reset(); handler.removeCallbacks(reverseTick) }
             serviceConnected = false
             registrationComplete = false
+            clearPhone()
+            phoneState = -1
+            playingStoppedAt = 0L
+            appId = -1
+            accOn = null
+            reverseInput = null
+            reversePause.reset()
+            cancelPendingBtCommands()
+            handler.removeCallbacks(reverseTick)
+            handler.removeCallbacks(resumeWhenPhoneReady)
+            handler.removeCallbacks(refreshTrackLater)
+            handler.removeCallbacks(relink)
             if (BuildConfig.DEBUG || BuildConfig.DIAGNOSTICS) Log.w(TAG, "Service disconnected: $name")
             mainModule = null
             radioModule = null
@@ -393,6 +425,8 @@ class FytIpcBridge(
     }
 
     fun unbindFytService() {
+        serviceConnected = false
+        registrationComplete = false
         reversePause.reset()
         handler.removeCallbacksAndMessages(null)
         try {
@@ -495,6 +529,7 @@ class FytIpcBridge(
     }
 
     private fun resubscribeTrack() {
+        if (!phoneConnected) return
         val module = btModule ?: return
         if (BuildConfig.DEBUG || BuildConfig.DIAGNOSTICS) Log.d(TAG, "Track resubscribe")
         try {
@@ -574,7 +609,7 @@ class FytIpcBridge(
     // Штатное приложение выбирает его, только когда открыта вкладка музыки; делаем это за него.
     // Чужой источник (радио, USB) не перехватываем: только когда не выбрано ничего
     private fun phoneAudioActive() = playing ||
-        SystemClock.elapsedRealtime() - lastPositionAt < POSITION_PLAYING_GAP_MS
+        (lastPositionAt > 0L && SystemClock.elapsedRealtime() - lastPositionAt < POSITION_PLAYING_GAP_MS)
 
     private fun claimBtSourceIfIdle() {
         if (reversePause.blocksAutoPlay()) return
@@ -618,7 +653,7 @@ class FytIpcBridge(
             cancelPendingBtCommands()
             resumeDeadline = 0L
             val recentlyPlaying = playing ||
-                SystemClock.elapsedRealtime() - playingStoppedAt < PLAYING_BEFORE_ACC_OFF_MS
+                (playingStoppedAt > 0L && SystemClock.elapsedRealtime() - playingStoppedAt < PLAYING_BEFORE_ACC_OFF_MS)
             prefs.edit().putBoolean(PREF_RESUME_PENDING, recentlyPlaying).apply()
             return
         }
@@ -723,6 +758,7 @@ class FytIpcBridge(
     }
 
     fun updateFromIntent(title: String?, artist: String?, album: String?) {
+        if (!serviceConnected || !phoneConnected) return
         val patch = JSONObject()
         if (!title.isNullOrBlank()) patch.put("title", title)
         if (!artist.isNullOrBlank()) patch.put("artist", artist)

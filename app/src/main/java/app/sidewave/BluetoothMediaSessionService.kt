@@ -23,7 +23,9 @@ import java.util.Locale
 class BluetoothMediaSessionService : Service() {
     private companion object {
         const val CHANNEL = "dashphonic-media"
+        val TRANSIENT_FIELDS = setOf("btDevice", "btDiscoverEnd", "title", "artist", "album", "playing", "durationSec", "positionSec")
         const val NOTIFICATION = 7862
+        const val PAUSED_TIMEOUT_MS = 60_000L
         const val PREVIOUS = "app.sidewave.PREVIOUS"
         const val PLAY = "app.sidewave.PLAY"
         const val PAUSE = "app.sidewave.PAUSE"
@@ -40,6 +42,7 @@ class BluetoothMediaSessionService : Service() {
     private var destroyed = false
     private var foreground = false
     private var bound = false
+    private val stopPaused = Runnable { if (!bound && !foreground) stopSelf() }
     private var language = ""
     private lateinit var labels: Resources
     private lateinit var media: BluetoothMediaSession
@@ -55,11 +58,16 @@ class BluetoothMediaSessionService : Service() {
             main.post {
                 if (destroyed) return@post
                 media.update(patch)
+                if (!patch.optBoolean("fyt", true)) {
+                    latest.remove("source")
+                    latest.remove("phoneConnected")
+                }
                 if (!patch.optBoolean("phoneConnected", true) || !patch.optBoolean("fyt", true)) {
-                    for (key in listOf("title", "artist", "album", "playing", "durationSec", "positionSec")) latest.remove(key)
+                    latest.remove("phoneName")
+                    latest.remove("batteryRaw")
                 }
                 patch.keys().forEach { key ->
-                    if (key != "btDevice" && key != "btDiscoverEnd") latest.put(key, patch.get(key))
+                    if (key !in TRANSIENT_FIELDS) latest.put(key, patch.get(key))
                 }
                 listener?.invoke(patch)
             }
@@ -83,17 +91,20 @@ class BluetoothMediaSessionService : Service() {
 
     override fun onBind(intent: Intent): IBinder {
         bound = true
+        main.removeCallbacks(stopPaused)
         return LocalBinder()
     }
 
     override fun onUnbind(intent: Intent): Boolean {
         bound = false
-        if (!foreground) stopSelf()
+        if (!media.active) stopSelf()
+        else if (!foreground) main.postDelayed(stopPaused, PAUSED_TIMEOUT_MS)
         return true
     }
 
     override fun onRebind(intent: Intent) {
         bound = true
+        main.removeCallbacks(stopPaused)
     }
 
     internal fun attach(callback: (JSONObject) -> Unit) {
@@ -107,7 +118,7 @@ class BluetoothMediaSessionService : Service() {
     }
 
     fun sendSnapshot() {
-        if (latest.length() > 0) listener?.invoke(latest)
+        if (latest.length() > 0) listener?.invoke(media.snapshot(latest))
     }
 
     fun setArtwork(title: String, artist: String, bitmap: Bitmap) = media.setArtwork(title, artist, bitmap)
@@ -150,6 +161,7 @@ class BluetoothMediaSessionService : Service() {
             .addAction(button(NEXT, android.R.drawable.ic_media_next, R.string.media_next))
             .setStyle(Notification.MediaStyle().setMediaSession(token).setShowActionsInCompactView(0, 1, 2))
             .build()
+        main.removeCallbacks(stopPaused)
         if (track.playing && !foreground) {
             try {
                 startForeground(NOTIFICATION, notification)
@@ -165,10 +177,12 @@ class BluetoothMediaSessionService : Service() {
             foreground = false
         }
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification)
-        if (!bound && !foreground) stopSelf()
+        // После выхода из панели оставляем время на Play из виджета или возврат из R.
+        if (!bound && !foreground) main.postDelayed(stopPaused, PAUSED_TIMEOUT_MS)
     }
 
     internal fun hidePlayer() {
+        main.removeCallbacks(stopPaused)
         if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
         foreground = false
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)

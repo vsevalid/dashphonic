@@ -154,3 +154,28 @@ test('a stored trip keeps valid bins and drops malformed ones instead of breakin
   assert.equal(trip.start, stored.start);
   assert.deepEqual(trip.bins.map(bin => bin[0]), [now - 500000, now - 200000]);
 });
+
+test('early ID3 is accepted on startup but ignored after a confirmed disconnect', () => {
+  const early = { title: 'First', artist: 'One', durationSec: 60, playing: true };
+  assert.deepEqual(logic.phonePatch(early, null), early);
+  const stale = { ...early, album: 'A', positionSec: 19, batteryRaw: '5', phoneName: 'Phone A' };
+  assert.deepEqual(logic.phonePatch({ ...stale, phoneConnected: false }, true), { phoneConnected: false });
+  assert.deepEqual(logic.phonePatch({ ...stale, volume: 12, radioOn: true }, false), { volume: 12, radioOn: true });
+  const fresh = { phoneConnected: true, title: 'Second', phoneName: 'Phone B', batteryRaw: '2' };
+  assert.deepEqual(logic.phonePatch(fresh, false), fresh);
+});
+
+test('losing the FYT service clears both media and source without blocking device discovery', () => {
+  const device = { list: 'paired', name: 'Next' };
+  const patch = logic.phonePatch({ fyt: false, source: 3, title: 'Late', playing: true, btDevice: device }, true);
+  assert.deepEqual(patch, { fyt: false, source: null, phoneConnected: false, btDevice: device });
+});
+
+test('invalid stored voltage statistics cannot break rendering or discard valid history', () => {
+  const stored = { ...logic.newTrip(1000), rest: '12.1', charging: {}, chargingSeen: 'false', offAt: 'invalid',
+    bins: [[1100, 12, 13, 12.5]] };
+  const trip = logic.restoreTrip(stored, 1300);
+  assert.deepEqual([trip.rest, trip.charging, trip.offAt, trip.chargingSeen], [null, null, null, false]);
+  assert.deepEqual(trip.bins, stored.bins);
+  assert.equal(logic.restoreTrip({ ...stored, charging: 14.1 }, 1300).charging, 14.1);
+});

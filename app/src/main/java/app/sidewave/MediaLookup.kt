@@ -36,20 +36,17 @@ class MediaLookup(
 
     @Synchronized private fun valid(kind: String, generation: Int) = enabled[kind] == true && generations[kind] == generation
 
-    fun request(kind: String, value: String) {
-        if (kind !in enabled) return
+    @Synchronized fun request(kind: String, value: String) {
+        if (enabled[kind] != true || executors.getValue(kind).isShutdown) return
         val request = try { JSONObject(value) } catch (_: Exception) { return }
         val title = request.optString("title").trim().take(200)
         val artist = request.optString("artist").trim().take(200)
         val id = request.optInt("id", -1)
         val duration = request.optInt("duration", 0).coerceIn(0, 3600)
         if (title.isEmpty() || artist.isEmpty() || id < 0) return
-        val generation = synchronized(this) {
-            if (enabled[kind] != true) return
-            generations[kind] = generations.getValue(kind) + 1
-            connections.remove(kind)?.disconnect()
-            generations.getValue(kind)
-        }
+        val generation = generations.getValue(kind) + 1
+        generations[kind] = generation
+        connections.remove(kind)?.disconnect()
         executors.getValue(kind).execute {
             if (!valid(kind, generation)) return@execute
             val folder = File(root, kind).apply { mkdirs() }
@@ -239,7 +236,7 @@ class MediaLookup(
         return a.isNotEmpty() && b.isNotEmpty() && (a.first() in b || b.first() in a)
     }
 
-    fun close() {
+    @Synchronized fun close() {
         configure("art", false)
         configure("lyrics", false)
         executors.values.forEach { it.shutdownNow() }

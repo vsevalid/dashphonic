@@ -88,6 +88,16 @@
     return null;
   }
 
+  // При запуске ID3 может прийти раньше первого состояния телефона. После разрыва
+  // связи запоздалые данные нельзя переносить на следующий телефон.
+  function phonePatch(patch, connected) {
+    if (patch.fyt === false) patch = { ...patch, phoneConnected: false, source: null };
+    if (('phoneConnected' in patch ? patch.phoneConnected : connected) !== false) return patch;
+    const next = { ...patch };
+    for (const key of ['title', 'artist', 'album', 'durationSec', 'positionSec', 'playing', 'phoneName', 'batteryRaw']) delete next[key];
+    return next;
+  }
+
   function metadataValue(previous, incoming, active) {
     const value = typeof incoming === 'string' ? incoming.trim() : '';
     return value || (active ? previous : '');
@@ -162,6 +172,10 @@
     if (!stored || !Number.isFinite(stored.start) || !Array.isArray(stored.bins) || !Number.isFinite(stored.binMs) || stored.binMs <= 0) return newTrip(now);
     // испорченный или старый бин ломал бы каждую отрисовку напряжения до очистки хранилища
     const trip = { ...stored, bins: stored.bins.filter(validBin) };
+    if (!Number.isFinite(trip.rest)) trip.rest = null;
+    if (!Number.isFinite(trip.charging)) trip.charging = null;
+    trip.chargingSeen = trip.chargingSeen === true || trip.charging !== null;
+    if (!Number.isFinite(trip.offAt)) trip.offAt = null;
     if (trip.start > now + CLOCK_DRIFT_LIMIT_MS || now - trip.start > MAX_TRIP_AGE_MS ||
         (Number.isFinite(trip.activeMs) && trip.activeMs > MAX_TRIP_AGE_MS) ||
         (Number.isFinite(trip.activeFrom) && (trip.activeFrom > now + CLOCK_DRIFT_LIMIT_MS || now - trip.activeFrom > MAX_TRIP_AGE_MS))) return recoverRecentTrip(trip, now);
@@ -271,7 +285,7 @@
     let lo = 0, hi = bins.length;
     while (lo < hi) { const mid = (lo + hi) >>> 1; if (bins[mid][0] <= time) lo = mid + 1; else hi = mid; }
     const index = Math.max(0, lo - 1), bin = bins[index];
-    return { index, start: bin[0], end: Math.min(end, bins[index + 1]?.[0] ?? bin[0] + binMs),
+    return { index, start: bin[0], end: Math.min(end, index + 1 < bins.length ? bins[index + 1][0] : bin[0] + binMs),
       value: bin[3], min: bin[1], max: bin[2], sampledAt: Number.isFinite(bin[4]) ? bin[4] : null };
   }
 
@@ -284,5 +298,5 @@
     return { ...sample, value, sampledAt: Number.isFinite(stamp) ? stamp : null };
   }
 
-  return { mediaOrder, isDoubleTap, backSwipeIntent, backSwipeCommits, createPlaybackState, batteryLevel, connectedPhoneName, classifyTrackGesture, metadataValue, parseLyrics, lyricIndex, matchesTitle, matchesArtist, searchTitle, newTrip, restoreTrip, updateAcc, reconcileTripClock, tripDuration, voltageChartWidth, voltageZoom, createVoltageGesture, voltageSample, voltagePeak, TRIP_GAP_MS, TRIP_BIN_MS };
+  return { mediaOrder, isDoubleTap, backSwipeIntent, backSwipeCommits, createPlaybackState, batteryLevel, connectedPhoneName, classifyTrackGesture, phonePatch, metadataValue, parseLyrics, lyricIndex, matchesTitle, matchesArtist, searchTitle, newTrip, restoreTrip, updateAcc, reconcileTripClock, tripDuration, voltageChartWidth, voltageZoom, createVoltageGesture, voltageSample, voltagePeak, TRIP_GAP_MS, TRIP_BIN_MS };
 });

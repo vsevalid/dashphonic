@@ -28,3 +28,19 @@ test('failed offline check does not postpone checks for twelve hours', () => {
   c.maybeCheckUpdate();
   assert.equal(checks, 2);
 });
+
+test('retry after denying install permission uses the existing download', () => {
+  let click;
+  const actions = [];
+  const c = {
+    document: { getElementById() { return { addEventListener(event, listener) { click = listener; } }; } },
+    update: {}, installUpdate() { actions.push('install'); }, checkUpdate() { actions.push('check'); }
+  };
+  const start = html.indexOf('document.getElementById("btnUpdate").addEventListener("click"');
+  vm.runInNewContext(html.slice(start, html.indexOf('btnAutoUpdate.addEventListener', start)), c);
+  for (const state of ['permission', 'installing', 'checking', 'downloading', 'available', 'error']) {
+    c.update.state = state;
+    click();
+  }
+  assert.deepEqual(actions, ['install', 'install', 'check']);
+});

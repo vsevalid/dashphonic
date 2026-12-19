@@ -30,9 +30,12 @@ class AppUpdater(private val activity: Activity, private val deliver: (JSONObjec
     @Volatile private var busy = false
     @Volatile private var downloaded: File? = null
     private var awaitingPermission = false
+    private var installerOpen = false
+
+    private fun unavailable() = activity.isFinishing || activity.isDestroyed || executor.isShutdown
 
     fun check() {
-        if (busy) return
+        if (busy || awaitingPermission || installerOpen || unavailable()) return
         busy = true
         executor.execute {
             try {
@@ -47,7 +50,7 @@ class AppUpdater(private val activity: Activity, private val deliver: (JSONObjec
                     val digest = apk.optString("digest").takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
                     val found = Release(version, json.optString("body").take(2000), apk.getString("browser_download_url"), apk.optLong("size"), digest)
                     release = found
-                    send("available", JSONObject().put("version", found.version).put("notes", found.notes).put("size", found.size))
+                    showAvailable(found)
                 }
             } catch (_: Exception) {
                 send("error")
@@ -59,7 +62,7 @@ class AppUpdater(private val activity: Activity, private val deliver: (JSONObjec
 
     fun install() {
         val target = release ?: return
-        if (busy) return
+        if (busy || awaitingPermission || installerOpen || unavailable()) return
         downloaded?.takeIf { it.isFile && it.name == fileName(target) }?.let { launchInstaller(it); return }
         busy = true
         executor.execute {
@@ -88,31 +91,51 @@ class AppUpdater(private val activity: Activity, private val deliver: (JSONObjec
         }
     }
 
-    // Пользователь вернулся из настроек «Установка неизвестных приложений»
+    private fun showAvailable(found: Release) {
+        send("available", JSONObject().put("version", found.version).put("notes", found.notes).put("size", found.size))
+    }
+
     fun onResume() {
-        if (!awaitingPermission) return
+        if (!awaitingPermission && !installerOpen) return
+        val resumeInstall = awaitingPermission
         awaitingPermission = false
-        downloaded?.takeIf { it.isFile }?.let { launchInstaller(it) }
+        installerOpen = false
+        val file = downloaded
+        if (resumeInstall && file != null && file.isFile) {
+            launchInstaller(file, requestPermission = false)
+        } else {
+            release?.let { showAvailable(it) }
+        }
     }
 
     fun close() = executor.shutdownNow()
 
     // На урезанных прошивках FYT экрана настроек или установщика может не быть
-    private fun launchInstaller(file: File) {
+    private fun launchInstaller(file: File, requestPermission: Boolean = true) {
+        if (unavailable()) return
         try {
             if (!activity.packageManager.canRequestPackageInstalls()) {
-                awaitingPermission = true
                 send("permission")
+                if (!requestPermission) return
+                awaitingPermission = true
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
                 return
             }
             val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", file)
+            installerOpen = true
             send("installing")
             activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (_: ActivityNotFoundException) {
-            awaitingPermission = false
-            send("error", JSONObject().put("reason", "installer"))
+            installerUnavailable()
+        } catch (_: SecurityException) {
+            installerUnavailable()
         }
+    }
+
+    private fun installerUnavailable() {
+        awaitingPermission = false
+        installerOpen = false
+        send("error", JSONObject().put("reason", "installer"))
     }
 
     private fun download(target: Release, file: File) {

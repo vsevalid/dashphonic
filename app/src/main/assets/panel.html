@@ -78,6 +78,17 @@
       --ambient-opacity: 0.14;
     }
 
+    /* На штатном WebView Android 10 ещё нет промежутков между flex-элементами. */
+    @supports not (inset: 0) {
+      button { background: transparent; }
+      .panel-controls > * + * { margin-top: 12px; }
+      .status-chip > * + *, .device-line > * + *, .artist-row > * + *, .panel-top .flex > * + * { margin-left: 8px; }
+      .grid-cols-3 { grid-column-gap: 12px; }
+      .media-expanded .clock-row { margin-right: 14px; }
+      .media-expanded .clock-row .out-temp { margin-left: 10px; }
+      .lyrics-head .cover-mini:not(.hidden) + .lyrics-head-text { margin-left: 12px; }
+    }
+
     * {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
@@ -282,7 +293,7 @@
     }
     .battery-fill {
       position: absolute;
-      inset: 0 auto 0 0;
+      top: 0; bottom: 0; left: 0;
       background: var(--text-primary);
       transition: width 0.4s ease;
     }
@@ -311,6 +322,7 @@
     }
     .out-temp {
       flex-shrink: 0;
+      font-size: 30px;
       font-size: min(34px, 9vw);
       font-weight: 400;
       letter-spacing: -0.02em;
@@ -422,10 +434,11 @@
     /* Лист Bluetooth поверх панели: в 30% split-screen модальному окну места нет */
     .bt-sheet {
       position: absolute;
-      inset: 0;
+      top: 0; right: 0; bottom: 0; left: 0;
       z-index: 40;
       display: flex;
       flex-direction: column;
+      padding: 24px;
       padding: 24px max(24px, calc((100% - 520px) / 2));
       background: var(--bg-base);
       transform: translateY(16px);
@@ -520,7 +533,7 @@
     .bt-item .status.ok { color: #22c55e; }
     .bt-item .status.err { color: #ef4444; }
     /* Размытая обложка под всей панелью: цвет берётся из самой обложки, как в Apple Music */
-    .cover-wash { position: absolute; inset: -25%; background-position: center; background-size: cover; filter: blur(48px) saturate(1.4); opacity: 0; transition: opacity .8s ease; pointer-events: none; z-index: 0; }
+    .cover-wash { position: absolute; top: -25%; right: -25%; bottom: -25%; left: -25%; background-position: center; background-size: cover; filter: blur(48px) saturate(1.4); opacity: 0; transition: opacity .8s ease; pointer-events: none; z-index: 0; }
     .cover-wash.visible { opacity: .42; }
 
     /* Обложка забирает всё свободное место над названием: с ней плеер уходит вниз, без неё возвращается в центр.
@@ -546,7 +559,7 @@
     .media-expanded .out-temp { font-size: 20px; }
     .cover-button img, .cover-mini img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .cover-mini { position: relative; }
-    .cover-button img.cover-fade, .cover-mini img.cover-fade { position: absolute; inset: 0; pointer-events: none; animation: cover-crossfade .8s ease forwards; }
+    .cover-button img.cover-fade, .cover-mini img.cover-fade { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; animation: cover-crossfade .8s ease forwards; }
     .cover-wash.cover-fade { animation: wash-crossfade .8s ease forwards; }
     .cover-wash.entering { animation: wash-enter .8s ease both; }
     @keyframes cover-crossfade { to { opacity: 0; } }
@@ -900,7 +913,7 @@
 
           <!-- Tactile Bottom Volume Slide Bar (захват пальцем и свайп влево/вправо меняет громкость, короткое нажатие — Mute) -->
           <div id="volumeSlot" class="volume-slot">
-          <div id="volumeSlideDock" class="volume-dock h-12 rounded-2xl flex items-center justify-between px-4 select-none" role="slider" aria-label="Полоса громкости" aria-valuemin="0" aria-valuemax="36" aria-valuenow="18">
+          <div id="volumeSlideDock" class="volume-dock h-12 rounded-2xl flex items-center justify-between px-4 select-none" role="slider" tabindex="0" aria-label="Полоса громкости" aria-valuemin="0" aria-valuemax="36" aria-valuenow="18">
             <!-- Internal live fill bar -->
             <div id="volumeDockFill" class="volume-dock-fill absolute left-0 top-0 bottom-0 pointer-events-none" style="width: 60%;"></div>
 
@@ -1089,7 +1102,7 @@
   <script>
     // Внутри APK данные приходят от магнитолы; демо-треки нужны только для превью в браузере
     const inApp = Boolean(window.FytBridge);
-    function readSetting(key, fallback) { try { return localStorage.getItem(key) ?? fallback; } catch (e) { return fallback; } }
+    function readSetting(key, fallback) { try { const value = localStorage.getItem(key); return value === null ? fallback : value; } catch (e) { return fallback; } }
     function writeSetting(key, value) { try { localStorage.setItem(key, String(value)); } catch (e) {} }
     const language = PanelLanguages.select(readSetting("language", "ru"));
     const { lang, tr, locale } = language;
@@ -1140,7 +1153,7 @@
       systemDark: null,
       headlights: false,
       source: null,
-      phoneConnected: !inApp,
+      phoneConnected: inApp ? null : true,
       phoneName: inApp ? "" : "iPhone",
       autoResume: true,
       batteryLevel: null,
@@ -1360,6 +1373,7 @@
       const volPct = Math.round((displayVol / state.maxVolume) * 100);
       setText(elVolLabel, state.isMuted ? "MUTE" : String(displayVol));
       elVolumeDockFill.style.width = `${volPct}%`;
+      elVolumeDock.setAttribute("aria-valuemax", String(state.maxVolume));
       elVolumeDock.setAttribute("aria-valuenow", String(displayVol));
 
       if (state.isMuted || displayVol === 0) {
@@ -1378,7 +1392,7 @@
     function sendFytCommand(cmd, value) {
       if (window.FytBridge && typeof window.FytBridge.onCommand === "function") {
         try {
-          window.FytBridge.onCommand(cmd, String(value ?? ""));
+          window.FytBridge.onCommand(cmd, String(value == null ? "" : value));
         } catch (err) {
           console.warn("FytBridge error:", err);
         }
@@ -1589,8 +1603,8 @@
         for (let i = 0; i < trip.bins.length; i += 2) {
           const a = trip.bins[i];
           const c = trip.bins[i + 1];
-          merged.push(c ? [a[0], Math.min(a[1], c[1]), Math.max(a[2], c[2]), c[3], c[4] ?? null,
-            (a[1] <= c[1] ? a[5] : c[5]) ?? null, (a[2] >= c[2] ? a[6] : c[6]) ?? null] : a);
+          merged.push(c ? [a[0], Math.min(a[1], c[1]), Math.max(a[2], c[2]), c[3], c[4],
+            a[1] <= c[1] ? a[5] : c[5], a[2] >= c[2] ? a[6] : c[6]] : a);
         }
         trip.bins = merged;
         trip.binMs *= 2;
@@ -1700,8 +1714,8 @@
         band += `<rect x="${f(bx)}" y="${f(y(b[2]))}" width="${f(Math.max(nx - bx, 1.5))}" height="${f(Math.max(y(b[1]) - y(b[2]), 0))}"/>`;
         line += !line ? `M${f(bx)} ${f(y(b[3]))}` : `V${f(y(b[3]))}`;
         line += `H${f(nx)}`;
-        if (b[1] < VOLT_LOW) warnDots.push([x(b[5] ?? b[0]), y(b[1])]);
-        else if (b[2] > VOLT_HIGH) warnDots.push([x(b[6] ?? b[0]), y(b[2])]);
+        if (b[1] < VOLT_LOW) warnDots.push([x(Number.isFinite(b[5]) ? b[5] : b[0]), y(b[1])]);
+        else if (b[2] > VOLT_HIGH) warnDots.push([x(Number.isFinite(b[6]) ? b[6] : b[0]), y(b[2])]);
       });
       svg += `<g fill="var(--text-primary)" opacity="0.14">${band}</g>`;
       svg += `<path d="${line}" fill="none" stroke="var(--text-primary)" stroke-width="2" stroke-linejoin="round"/>`;
@@ -1722,7 +1736,7 @@
       const targetV = chartHigh - (clientY - rect.top) / rect.height * (chartHigh - chartLow);
       const sample = PanelLogic.voltagePeak(trip.bins, time, chartEnd, trip.binMs, targetV);
       if (!sample) return;
-      inspectedVolt = { value: sample.value, time: sample.sampledAt ?? sample.start,
+      inspectedVolt = { value: sample.value, time: Number.isFinite(sample.sampledAt) ? sample.sampledAt : sample.start,
         label: sample.sampledAt === null ? `${formatSampleTime(sample.start)}–${formatSampleTime(sample.end)}` : formatSampleTime(sample.sampledAt) };
       elVoltScroll.setAttribute("aria-valuenow", String(sample.index));
       renderVoltHeader(); paintVoltChart();
@@ -1788,7 +1802,8 @@
       const index = e.key === "Home" ? 0 : e.key === "End" ? trip.bins.length - 1 : Math.max(0, Math.min(trip.bins.length - 1, selected + (e.key === "ArrowLeft" ? -1 : 1)));
       const bin = trip.bins[index];
       elVoltScroll.setAttribute("aria-valuenow", String(index));
-      inspectedVolt = { value: bin[3], time: bin[4] ?? bin[0], label: formatSampleTime(bin[4] ?? bin[0]) };
+      const time = Number.isFinite(bin[4]) ? bin[4] : bin[0];
+      inspectedVolt = { value: bin[3], time, label: formatSampleTime(time) };
       elVoltScroll.scrollLeft = (inspectedVolt.time - trip.start) / chartSpan * chartWidth - chartViewport / 2;
       renderVoltHeader(); paintVoltChart();
     });
@@ -1954,7 +1969,7 @@
       sendFytCommand("WEATHER_CANCEL");
       weatherPlace = place;
       writeSetting("weatherPlace", JSON.stringify(place));
-      document.getElementById("weatherCityResults").replaceChildren();
+      document.getElementById("weatherCityResults").textContent = "";
       weatherStatus("");
       document.getElementById("weatherGeoStatus").textContent = "";
       elOutTemp.classList.add("hidden");
@@ -1963,7 +1978,7 @@
     function renderCityResults(payload) {
       if (!payload || payload.id !== citySearchId) return;
       const results = document.getElementById("weatherCityResults");
-      results.replaceChildren();
+      results.textContent = "";
       if (payload.error) return weatherStatus("Не удалось найти город. Проверьте интернет.");
       const cities = Array.isArray(payload.results) ? payload.results : [];
       if (!cities.length) return weatherStatus("Ничего не найдено");
@@ -1983,7 +1998,7 @@
       const query = document.getElementById("weatherCityInput").value.trim();
       if (query.length < 2) return weatherStatus("Введите не менее двух букв");
       const id = ++citySearchId;
-      document.getElementById("weatherCityResults").replaceChildren();
+      document.getElementById("weatherCityResults").textContent = "";
       weatherStatus("Поиск…");
       if (inApp) sendFytCommand("GEOCODE", JSON.stringify({ query, language: lang, id }));
       else {
@@ -2056,6 +2071,13 @@
     const elPanelView = document.getElementById("carPanelView");
     const coverSlot = document.getElementById("coverSlot");
     const coverButton = document.getElementById("coverButton");
+    if (!CSS.supports("width", "1cqh")) {
+      new ResizeObserver(entries => {
+        const rect = entries[0].contentRect;
+        const side = Math.min(rect.width, rect.height);
+        coverButton.style.width = coverButton.style.height = side + "px";
+      }).observe(coverSlot);
+    }
     const coverImage = document.getElementById("coverImage");
     const coverMini = document.getElementById("coverMini");
     const coverMiniImage = document.getElementById("coverMiniImage");
@@ -2124,14 +2146,18 @@
     }));
 
     function setMediaExpanded(expanded, applyContent) {
-      if (elPanelView.classList.contains("media-expanded") === expanded) return applyContent?.();
+      if (elPanelView.classList.contains("media-expanded") === expanded) return applyContent && applyContent();
       const panelTop = elPanelView.querySelector(".panel-top");
       const clock = document.getElementById("clockHoursMins");
       const items = Array.from(elPanelView.querySelectorAll(".panel-top > .flex, #clockHoursMins, #outTemp, .panel-track, #trackText, #progressWrap, .panel-controls"));
       const topHeight = panelTop.getBoundingClientRect().height;
       const before = items.map(el => el.getBoundingClientRect());
-      [panelTop, ...items].forEach(el => { layoutAnimations.get(el)?.cancel(); layoutAnimations.delete(el); });
-      panelTop.querySelector(".row-ghost")?.remove();
+      [panelTop, ...items].forEach(el => {
+        const running = layoutAnimations.get(el);
+        if (running) running.cancel();
+        layoutAnimations.delete(el);
+      });
+      panelTop.querySelectorAll(".row-ghost").forEach(el => el.remove());
       // Строка даты перестраивается (над часами ↔ справа от них, в одну строку ↔ в две): старую форму гасит копия на старом месте,
       // иначе вольтаж на новой второй строке на мгновение ложится на часы
       const row = panelTop.querySelector(":scope > .flex");
@@ -2150,7 +2176,7 @@
       // Измеряем конечную высоту с окончательным размером часов, а не промежуточным кадром CSS-перехода.
       clock.style.transition = "none";
       elPanelView.classList.toggle("media-expanded", expanded);
-      applyContent?.();
+      if (applyContent) applyContent();
       const targetHeight = panelTop.getBoundingClientRect().height;
       void clock.offsetWidth;
       clock.style.removeProperty("transition");
@@ -2306,8 +2332,8 @@
       ghost.style.left = `${before.rect.left}px`;
       ghost.style.top = `${before.rect.top}px`;
       lyricsHead.append(ghost);
-      ghost.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.6)" }], { duration: MINI_COVER_MS * .7, easing: "ease-in", fill: "forwards" })
-        .finished.then(() => ghost.remove(), () => ghost.remove());
+      const fade = ghost.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.6)" }], { duration: MINI_COVER_MS * .7, easing: "ease-in", fill: "forwards" });
+      fade.onfinish = fade.oncancel = () => ghost.remove();
     }
 
     function setCover(value) {
@@ -2404,7 +2430,7 @@
 
     // строки прошлого трека гаснут копией: сами строки очищаются сразу, чтобы прокрутка и подсветка начались с нуля
     function fadeOutLyricsLines() {
-      lyricsView.querySelector(".lyrics-ghost")?.remove();
+      lyricsView.querySelectorAll(".lyrics-ghost").forEach(el => el.remove());
       if (!lyricsLines.childElementCount || !lyricsView.getClientRects().length || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const ghost = lyricsLines.cloneNode(true);
       ghost.removeAttribute("id");
@@ -2437,7 +2463,7 @@
       if (previewAbort) { previewAbort.abort(); previewAbort = null; if (previewPendingKey) previewMediaCache.delete(previewPendingKey); previewPendingKey = ""; }
       if (pendingCover) { ++coverRequest; pendingCover = ""; clearTimeout(coverTimer); }
       fadeOutLyricsLines();
-      lyricRows = []; lyricIntro = false; lyricActive = -2; lyricsLines.replaceChildren(); lyricsLines.style.transform = ""; delete lyricsLines.dataset.placed;
+      lyricRows = []; lyricIntro = false; lyricActive = -2; lyricsLines.textContent = ""; lyricsLines.style.transform = ""; delete lyricsLines.dataset.placed;
       const eligible = !zenEnabled && !isRadio() && state.phoneConnected && title && artist && !MEDIA_PLACEHOLDER_TITLES.includes(title) && !MEDIA_PLACEHOLDER_ARTISTS.includes(artist);
       // старая обложка держится, пока не придёт ответ по новому треку, чтобы панель не прыгала вверх-вниз
       lyricsPending = eligible && lyricsEnabled;
@@ -2505,10 +2531,10 @@
       for (const country of ["ru", "us"]) {
         const data = await previewJson(`https://itunes.apple.com/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=song&limit=15&country=${country}`, signal).catch(() => null);
         if (signal.aborted) return "";
-        const found = (data?.results || []).filter(item => PanelLogic.matchesTitle(item.trackName || "", title, artist) && PanelLogic.matchesArtist(item.artistName || "", artist))
+        const found = (data && data.results || []).filter(item => PanelLogic.matchesTitle(item.trackName || "", title, artist) && PanelLogic.matchesArtist(item.artistName || "", artist))
           .filter(item => !duration || !item.trackTimeMillis || Math.abs(item.trackTimeMillis / 1000 - duration) <= 6);
         const best = closestByDuration(found, duration, item => (item.trackTimeMillis || 0) / 1000);
-        if (best?.artworkUrl100?.includes("100x100bb")) return best.artworkUrl100.replace("100x100bb", "600x600bb");
+        if (best && best.artworkUrl100 && best.artworkUrl100.includes("100x100bb")) return best.artworkUrl100.replace("100x100bb", "600x600bb");
       }
       // MusicBrainz отвечает 503 чаще раза в секунду, как и в MediaLookup.kt
       const turn = previewMusicBrainzQueue.then(() => new Promise(resolve => setTimeout(resolve, 1100)));
@@ -2517,9 +2543,9 @@
       if (signal.aborted) return "";
       const query = `recording:"${PanelLogic.searchTitle(title).replace(/"/g, " ")}" AND artist:"${artist.replace(/"/g, " ")}"`;
       const data = await previewJson(`https://musicbrainz.org/ws/2/recording?query=${encodeURIComponent(query)}&fmt=json&limit=15`, signal).catch(() => null);
-      const groups = (data?.recordings || [])
-        .filter(record => PanelLogic.matchesTitle(record.title || "", title, artist) && (record["artist-credit"] || []).some(credit => PanelLogic.matchesArtist(credit.name || credit.artist?.name || "", artist)))
-        .flatMap(record => (record.releases || []).map(release => release["release-group"]?.id))
+      const groups = (data && data.recordings || [])
+        .filter(record => PanelLogic.matchesTitle(record.title || "", title, artist) && (record["artist-credit"] || []).some(credit => PanelLogic.matchesArtist(credit.name || (credit.artist && credit.artist.name) || "", artist)))
+        .flatMap(record => (record.releases || []).map(release => release["release-group"] && release["release-group"].id))
         .filter(id => /^[0-9a-f-]{36}$/.test(id || ""));
       for (const id of [...new Set(groups)].slice(0, 3)) {
         if (signal.aborted) return "";
@@ -2551,14 +2577,14 @@
       if (id !== mediaRequestId) return;
       previewAbort = null; previewPendingKey = "";
       // у треков из превью длительность примерная: берём настоящую, иначе строки разъедутся с полосой
-      if (lyrics?.duration > 0 && Math.abs(lyrics.duration - track.duration) > 1) {
+      if (lyrics && lyrics.duration > 0 && Math.abs(lyrics.duration - track.duration) > 1) {
         track.duration = Math.round(lyrics.duration);
         state.elapsedSec = Math.min(currentPosition(), track.duration);
         progressAnchor = performance.now();
         renderPlayer();
       }
       receiveMedia({ kind: "art", id, value: art });
-      receiveMedia({ kind: "lyrics", id, value: lyrics?.syncedLyrics || "" });
+      receiveMedia({ kind: "lyrics", id, value: lyrics && lyrics.syncedLyrics || "" });
     }
 
     function receiveMedia(result) {
@@ -2578,7 +2604,8 @@
           dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
           nodes.unshift(dots);
         }
-        lyricsLines.replaceChildren(...nodes);
+        lyricsLines.textContent = "";
+        lyricsLines.append(...nodes);
         delete lyricsLines.dataset.placed;
         // на экране текста новые строки проявляются на месте ушедших, а не возникают рывком
         if (nodes.length && lyricsView.getClientRects().length && !matchMedia("(prefers-reduced-motion: reduce)").matches) lyricsLines.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-out" });
@@ -2644,7 +2671,7 @@
     function cancelPendingCoverTap() { clearTimeout(coverTapTimer); coverTapTimer = null; }
     coverButton.addEventListener("click", event => {
       cancelPendingCoverTap();
-      if (!clickFromTouch && !event.sourceCapabilities?.firesTouchEvents) return toggleLyrics(true);
+      if (!clickFromTouch && !(event.sourceCapabilities && event.sourceCapabilities.firesTouchEvents)) return toggleLyrics(true);
       coverTapTimer = setTimeout(() => { coverTapTimer = null; toggleLyrics(true); }, 420);
     });
     coverMini.addEventListener("click", () => toggleLyrics(false));
@@ -2685,7 +2712,11 @@
       syncTripClock();
       const track = demoTracks[0];
       syncProgress();
-      if (inApp && p.phoneConnected === false && state.phoneConnected) {
+      if (inApp) p = PanelLogic.phonePatch(p, state.phoneConnected);
+      if (inApp && p.phoneConnected === false) {
+        state.phoneName = "";
+        state.batteryLevel = null;
+        track.rgb = [99, 102, 241];
         track.title = "Bluetooth";
         track.artist = tr("Ожидание трека");
         track.duration = 0;
@@ -2762,10 +2793,11 @@
     const PIXELS_PER_VOLUME_STEP = 28;      // 28px хода пальца = 1 деление громкости
 
     function setDampedGestureVolume(startVol, rawStepChange) {
-      state.isMuted = false;
       const safeSteps = Math.max(-MAX_GESTURE_DELTA_PER_STROKE, Math.min(MAX_GESTURE_DELTA_PER_STROKE, rawStepChange));
       const nextVol = Math.max(0, Math.min(state.maxVolume, Math.round(startVol + safeSteps)));
-      if (nextVol !== state.volume) {
+      if (state.isMuted && nextVol === 0) return;
+      if (state.isMuted || nextVol !== state.volume) {
+        state.isMuted = false;
         state.volume = nextVol;
         sendFytCommand("VOL_SET", state.volume);
       }
@@ -2804,6 +2836,18 @@
       clearTimeout(volumeSleepTimer);
       volumeSleepTimer = setTimeout(() => elVolumeSlot.classList.remove("awake"), 2500);
     }
+
+    elVolumeDock.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+      if (!step && e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      elVolumeSlot.classList.add("awake");
+      sleepVolumeLater();
+      if (step) {
+        setDampedGestureVolume(state.isMuted ? 0 : state.volume, step);
+        scheduleHudHide();
+      } else if (!e.repeat) toggleMuteState();
+    });
 
     elVolumeSlot.addEventListener("pointerdown", (e) => {
       // второй палец на полосе — часть двухпальцевого жеста, а не новый захват
@@ -3185,7 +3229,7 @@
       if (inApp && autoUpdate && !["checking", "downloading", "installing"].includes(update.state) && Date.now() - lastUpdateAttempt > UPDATE_RETRY_MS && Date.now() - Number(readSetting("updateCheckedAt", "0")) > UPDATE_CHECK_MS) checkUpdate();
     }
     document.getElementById("btnUpdate").addEventListener("click", () => {
-      if (update.state === "available") installUpdate();
+      if (update.state === "available" || update.state === "permission") installUpdate();
       else if (!["checking", "downloading", "installing"].includes(update.state)) checkUpdate();
     });
     btnAutoUpdate.addEventListener("click", () => {
@@ -3226,7 +3270,7 @@
       });
     } catch (e) {}
     const aliasKey = addr => String(addr).toUpperCase();
-    const deviceName = dev => btAliases.get(aliasKey(dev.addr))?.alias || dev.name;
+    const deviceName = dev => (btAliases.get(aliasKey(dev.addr)) || {}).alias || dev.name;
     function saveBtAliases() { writeSetting("btAliases", JSON.stringify(Array.from(btAliases.entries()))); }
     function connectedPhoneLabel() {
       if (!state.phoneName) return tr("Телефон подключён");
@@ -3266,7 +3310,7 @@
     }
 
     function renderList(el, map, emptyText) {
-      el.replaceChildren();
+      el.textContent = "";
       if (map.size === 0) {
         const empty = document.createElement("div");
         empty.className = "bt-empty";
@@ -3454,7 +3498,7 @@
     const elBtRenameInput = document.getElementById("btRenameInput");
     function openBtRename(dev) {
       btRenameTarget = dev;
-      elBtRenameInput.value = btAliases.get(aliasKey(dev.addr))?.alias || dev.name;
+      elBtRenameInput.value = (btAliases.get(aliasKey(dev.addr)) || {}).alias || dev.name;
       elBtRenameSheet.classList.add("open");
       elBtRenameSheet.setAttribute("aria-hidden", "false");
       elSheet.setAttribute("aria-hidden", "true");
@@ -3462,13 +3506,14 @@
       elBtRenameInput.select();
     }
     function closeBtRename() {
-      const addr = btRenameTarget?.addr;
+      const addr = btRenameTarget && btRenameTarget.addr;
       btRenameTarget = null;
       elBtRenameSheet.classList.remove("open");
       elBtRenameSheet.setAttribute("aria-hidden", "true");
       elSheet.setAttribute("aria-hidden", "false");
       const row = Array.from(elPairedList.querySelectorAll(".bt-item")).find(item => item.dataset.addr === addr);
-      row?.querySelector(".bt-rename")?.focus();
+      const button = row && row.querySelector(".bt-rename");
+      if (button) button.focus();
     }
     document.getElementById("btnCloseBtRename").addEventListener("click", closeBtRename);
     document.getElementById("btRenameForm").addEventListener("submit", e => {
@@ -3544,7 +3589,7 @@
     function renderFontOptions() {
       const options = activeFontGroup === "main" ? mainFonts : monoFonts;
       const current = activeFontGroup === "main" ? mainFont : monoFont;
-      elFontOptions.replaceChildren();
+      elFontOptions.textContent = "";
       options.forEach(font => {
         const button = document.createElement("button");
         button.type = "button";
@@ -3813,7 +3858,10 @@
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       if (onboardingOpen) closeOnboarding();
-      else topSheet()?.close();
+      else {
+        const sheet = topSheet();
+        if (sheet) sheet.close();
+      }
     });
 
     // --- СВАЙП НАЗАД ---
@@ -3838,11 +3886,12 @@
     function finishBackSwipe(commit) {
       const gesture = backSwipe;
       backSwipe = null;
-      if (!gesture?.active) return;
+      if (!gesture || !gesture.active) return;
       // мышь в предпросмотре отпускается над той же строкой, с которой начался жест, и кликнула бы её
       backSwipeClickGuard = true;
       setTimeout(() => { backSwipeClickGuard = false; }, 100);
-      commit = commit && topSheet()?.el === gesture.sheet;
+      const current = topSheet();
+      commit = commit && current && current.el === gesture.sheet;
       settleBackSwipe(gesture.sheet, commit);
       if (commit) gesture.close();
     }

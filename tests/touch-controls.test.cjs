@@ -216,3 +216,22 @@ test('a touch on the artwork opens lyrics after the double-tap window, a mouse c
 test('a cover is shown even when the page does not paint and decode never settles', () => {
   assert.match(html, /Promise\.race\(\[decoded, new Promise\(resolve => setTimeout\(resolve, COVER_DECODE_WAIT_MS\)\)\]\)\.then\(apply\);/);
 });
+
+test('muted volume ignores a partial step and unmutes even at the previous level', () => {
+  const calls = [];
+  const c = {
+    state: { isMuted: true, volume: 2, maxVolume: 36 }, MAX_GESTURE_DELTA_PER_STROKE: 6,
+    sendFytCommand(...args) { calls.push(args); }, renderPlayer() {}, showVolumeHud() {}
+  };
+  vm.runInNewContext(html.match(/    function setDampedGestureVolume[^]*?\n    \}/)[0], c);
+  c.setDampedGestureVolume(0, 0);
+  c.setDampedGestureVolume(0, -1);
+  assert.deepEqual(calls, []);
+  assert.equal(c.state.volume, 2);
+  assert.equal(c.state.isMuted, true);
+  c.setDampedGestureVolume(0, 2);
+  assert.equal(c.state.isMuted, false);
+  c.setDampedGestureVolume(0, 2);
+  c.setDampedGestureVolume(0, 20);
+  assert.deepEqual(calls, [['VOL_SET', 2], ['VOL_SET', 6]]);
+});

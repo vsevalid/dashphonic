@@ -183,7 +183,7 @@ const PanelLanguages = (() => {
   function select(saved) {
     const codes = Object.keys(names);
     const lang = codes.includes(saved) ? saved : "ru";
-    const tr = text => translations[text]?.[lang] ?? text;
+    const tr = text => (translations[text] && translations[text][lang]) || text;
     return { lang, tr, locale: locales[lang], name: names[lang], next: codes[(codes.indexOf(lang) + 1) % codes.length] };
   }
 

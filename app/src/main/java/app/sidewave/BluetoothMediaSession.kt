@@ -58,6 +58,20 @@ internal class BluetoothMediaSession(private val context: BluetoothMediaSessionS
         if (metadataChanged || oldPlaying != track.playing) updateNotification()
     }
 
+    // При возврате в панель берём тот же трек, который видят виджеты, включая паузу с пустым ID3.
+    fun snapshot(latest: JSONObject): JSONObject {
+        val result = JSONObject()
+        latest.keys().forEach { key -> result.put(key, latest.get(key)) }
+        if (latest.optBoolean("phoneConnected")) {
+            if (track.title.isNotEmpty()) result.put("title", track.title)
+            if (track.artist.isNotEmpty()) result.put("artist", track.artist)
+            result.put("playing", track.playing)
+            result.put("durationSec", track.durationMs / 1000.0)
+            result.put("positionSec", track.positionMs.coerceAtLeast(0) / 1000.0)
+        }
+        return result
+    }
+
     private fun createSession() = MediaSession(context, "Dashphonic").apply {
         setCallback(controls)
         setSessionActivity(open)

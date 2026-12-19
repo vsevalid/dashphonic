@@ -11,6 +11,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.content.pm.PackageManager
+import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
@@ -174,11 +175,15 @@ class MainActivity : AppCompatActivity() {
                     "REVERSE_PAUSE" -> fytBridge.setReversePause(value == "1")
                     "TRACK_REFRESH" -> fytBridge.refreshTrack()
                     "FYT_RAW" -> fytBridge.rawCmd(value)
-                    "WEATHER" -> runOnUiThread { weatherEnabled = true; requestWeather(value) }
-                    "WEATHER_GEO_PERMISSION" -> runOnUiThread { requestLocationAccess() }
-                    "GEOCODE" -> searchCity(value)
+                    "WEATHER" -> runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        weatherEnabled = true
+                        requestWeather(value)
+                    }
+                    "WEATHER_GEO_PERMISSION" -> runOnUiThread { if (!isFinishing && !isDestroyed) requestLocationAccess() }
+                    "GEOCODE" -> runOnUiThread { if (!isFinishing && !isDestroyed) searchCity(value) }
                     "WEATHER_CANCEL" -> runOnUiThread { cancelWeather() }
-                    "UPDATE_CHECK" -> updater.check()
+                    "UPDATE_CHECK" -> runOnUiThread { updater.check() }
                     "UPDATE_INSTALL" -> runOnUiThread { updater.install() }
                 }
             }
@@ -227,7 +232,9 @@ class MainActivity : AppCompatActivity() {
                 weatherError()
             }
         } else {
-            requestWeather()
+            locationPermissionRequested = true
+            getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean("weatherLocationRequested", true).apply()
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 41)
         }
     }
 
@@ -246,14 +253,7 @@ class MainActivity : AppCompatActivity() {
         }
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!coarse && !fine) {
-            if (!locationPermissionRequested) {
-                locationPermissionRequested = true
-                getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean("weatherLocationRequested", true).apply()
-                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 41)
-            }
-            return
-        }
+        if (!coarse && !fine) return
         val manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
             .filter { (it != LocationManager.GPS_PROVIDER || fine) && manager.isProviderEnabled(it) }
@@ -274,12 +274,19 @@ class MainActivity : AppCompatActivity() {
             fetchWeather(cachedLocation.latitude, cachedLocation.longitude, "geo", generation)
             return
         }
-        val listener = LocationListener { location ->
-            if (generation == weatherGeneration && weatherLocationListener != null) {
-                weatherLocationListener?.let { manager.removeUpdates(it) }
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (generation != weatherGeneration || weatherLocationListener !== this) return
+                manager.removeUpdates(this)
                 weatherLocationListener = null
                 fetchWeather(location.latitude, location.longitude, "geo", generation)
             }
+
+            // До Android 11 у этих методов нет реализации по умолчанию.
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+            @Deprecated("Required on Android 9 and 10")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
         weatherLocationListener = listener
         try {
